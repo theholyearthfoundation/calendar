@@ -1,0 +1,27 @@
+# Copy to sync.toml to follow a community's public calendar. One [[source]] per calendar.
+#   python3 -I scripts/sync.py            shows what changed, as a diff of event files (changes nothing)
+#   python3 -I scripts/sync.py --write    writes it; then run the check, look, and commit
+#
+# The page is a PUBLIC page that links or embeds the calendar (a Google Calendar embed, or its "public iCal
+# address" link). The script finds the calendar's address on the page each time it runs, so no feed address is
+# ever written into this repository.
+
+[[source]]
+name = "events"                          # a short key; each event file it keeps says `sync: events`
+page = "https://www.example.org/events"  # the community's own public page
+calendar = "Example Community Events"    # the calendar's own name, as Google shows it
+uid_prefix = "example"                   # the start of every uid this source makes
+style = "plain"                          # plain | recovery (no line that may name a person) | entheo (its event layout)
+where = "online"                         # online | city (city and state, never a street) | hybrid | venue (as published)
+# title_city = "PIR®\\s+(.+?)\\s*\\["   # where = city: take the city from the title with this pattern
+more_url = "https://www.example.org/events"
+summary = "One of Example Community's gatherings. How to join is on its events page."
+tags = []
+# drop = ["(?i)\\bhome of\\b"]           # lines that never come across, on top of the script's own rules
+# A calendar shared only by its link (an Apple "published" calendar, say) goes in sync.local.toml instead, which
+# .gitignore keeps out of the repository, with `feed = "<address>"` in place of page and calendar, and with
+#   only = ["^Our "]            an allowlist of title patterns (required), and
+#   never = ["(?i)consultation"] patterns held back even when `only` matched (required),
+#   source_text = "Our own published calendar"   what each event cites, in words (required).
+# presenters = true                     # style entheo: a presenter's name, as the community's own page lists it
+# paragraphs = 2                        # style entheo: how many paragraphs of the description

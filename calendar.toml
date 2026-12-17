@@ -1,0 +1,31 @@
+# This calendar. The template's README says what each line does.
+[calendar]
+name = "The Holy Earth Foundation Calendar"
+home = "The Holy Earth Foundation"
+description = "The Holy Earth Foundation on GitHub keeps this calendar: anything its own pages publish is listed here, in your own time zone, ready for Google Calendar or any other app."
+base_url = "https://theholyearthfoundation.github.io/calendar/"
+default_timezone = "America/New_York"
+id_domain = "theholyearthfoundation.github.io"
+storage_prefix = "theholyearthfoundation-calendar-"
+language = "en"
+theme_key = ""
+join_note = ""
+
+[site]
+# How this calendar wears its home: kit (the home's arrival kit, from its own address), copy (a small copy of
+# the home's bar in theme/, checked by scripts/porch-drift.py), or own. README.md, "Wearing a home's site".
+mode = "kit"
+porch = "https://theholyearthfoundation.github.io/"
+short_name = "The Holy Earth Foundation Calendar"
+
+[window]
+past_days = 7
+future_days = 400
+
+[privacy]
+# Patterns (regular expressions) no event may carry, on top of the template's own: join links, passcodes,
+# email addresses and phone numbers are always refused.
+forbid = []
+
+[words]
+nothing = "Nothing is published here yet. When The Holy Earth Foundation publishes a gathering on its own pages, it will be here."

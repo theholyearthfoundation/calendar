@@ -1,0 +1,7 @@
+# The built site: publish.yml builds it on GitHub; locally it is for looking only.
+dist/
+__pycache__/
+*.pyc
+.DS_Store
+# A local list of feed addresses, if a home keeps one (never committed: a feed's address can be an email address).
+sync.local.toml

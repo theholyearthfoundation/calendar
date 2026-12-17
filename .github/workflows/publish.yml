@@ -1,0 +1,89 @@
+# Build the calendar, check it, publish it to GitHub Pages, and (only when the set of events changed and the
+# repository has the secret CALENDAR_WEBHOOK_URL) tell one webhook. No other service is called from here.
+name: publish
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1"   # every Monday: the "next dates" and the month move on even when no event changed
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Follow the porch's tones (only where theme/follow.txt names the porch)
+        run: |
+          if [ -f theme/follow.txt ]; then
+            python3 -I scripts/follow-porch.py "$(head -n 1 theme/follow.txt)" --out theme/tones.css || echo "kept the last tones"
+          fi
+      - name: Is the copy of the home's bar still in step? (warns only)
+        run: python3 -I scripts/porch-drift.py
+      - name: Test
+        run: python3 -I -m unittest discover -s tests -v
+      - name: Build and check
+        run: python3 -I tools/calgen.py check
+      - name: Did the set of events change?
+        id: diff
+        run: |
+          url="$(python3 -I -c 'import tomllib;print(tomllib.load(open("calendar.toml","rb"))["calendar"]["base_url"])')feeds/events.json"
+          curl -fsSL "$url" -o live-events.json || echo '{"events":[]}' > live-events.json
+          if python3 -I tools/calgen.py payload live-events.json dist/feeds/events.json > payload.json; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: payload
+          path: payload.json
+          retention-days: 3
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  notify:
+    needs: [build, deploy]
+    if: needs.build.outputs.changed == 'true' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: payload
+      - name: Tell the webhook (only if the repository has one)
+        env:
+          CALENDAR_WEBHOOK_URL: ${{ secrets.CALENDAR_WEBHOOK_URL }}
+        run: |
+          if [ -z "$CALENDAR_WEBHOOK_URL" ]; then
+            echo "No CALENDAR_WEBHOOK_URL secret: nothing to tell."
+            exit 0
+          fi
+          curl -fsS -X POST -H "Content-Type: application/json" --data @payload.json "$CALENDAR_WEBHOOK_URL" -o /dev/null
+          echo "Webhook told."

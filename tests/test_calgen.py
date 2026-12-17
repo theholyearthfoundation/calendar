@@ -1,0 +1,327 @@
+"""The generator's own tests. Run: python3 -I -m unittest discover -s tests -v"""
+import contextlib
+import datetime as dt
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from zoneinfo import ZoneInfo
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import calgen  # noqa: E402
+
+NY = ZoneInfo("America/New_York")
+CONFIG = """[calendar]
+name = "Test calendar"
+home = "Test home"
+base_url = "https://test.github.io/calendar/"
+default_timezone = "America/New_York"
+id_domain = "test.github.io"
+storage_prefix = "test-calendar-"
+"""
+
+
+def event(**kw):
+    fm = {"uid": "test-event", "title": "Test event", "start": "2026-12-23T19:00", "end": "2026-12-23T20:30",
+          "where": "online", "summary": "A test.", "source": "https://example.org/events", "source_read": "2026-12-17"}
+    fm.update(kw)
+    body = fm.pop("_body", "")
+    return "---\n" + "".join(f"{k}: {v}\n" for k, v in fm.items() if v is not None) + "---\n" + body
+
+
+class Calendar:
+    """A throwaway calendar folder with the template's tools and theme."""
+
+    def __init__(self, files):
+        self.dir = tempfile.mkdtemp(prefix="calgen-test-")
+        with open(os.path.join(self.dir, "calendar.toml"), "w") as fh:
+            fh.write(CONFIG)
+        shutil.copytree(os.path.join(ROOT, "theme"), os.path.join(self.dir, "theme"))
+        for rel, text in files.items():
+            p = os.path.join(self.dir, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w") as fh:
+                fh.write(text)
+
+    def __enter__(self):
+        return self.dir
+
+    def __exit__(self, *a):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def build_errors(files):
+    with Calendar(files) as d:
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                calgen.build(d, os.path.join(d, "dist"), dt.date(2026, 12, 17))
+        except SystemExit as e:
+            return str(e)
+    return ""
+
+
+class FrontMatter(unittest.TestCase):
+    def test_lists_quotes_and_bools(self):
+        fm, body = calgen.parse_front_matter('---\ntitle: "A: b"\ntags: [one, "two, three"]\nexample: true\nkeep:\n  - summary\n---\nHello\n', "x")
+        self.assertEqual(fm["title"], "A: b")
+        self.assertEqual(fm["tags"], ["one", "two, three"])
+        self.assertIs(fm["example"], True)
+        self.assertEqual(fm["keep"], ["summary"])
+        self.assertEqual(body, "Hello\n")
+
+    def test_no_front_matter(self):
+        with self.assertRaises(calgen.EventError):
+            calgen.parse_front_matter("title: x\n", "x")
+
+
+class Validation(unittest.TestCase):
+    def test_a_good_file_builds(self):
+        self.assertEqual(build_errors({"events/2026/2026-12-23-test.md": event()}), "")
+
+    def test_bad_files_fail_with_name_and_reason(self):
+        # The refused things are put together from pieces, so this file itself holds no link, address or number.
+        at, dot = chr(64), "."
+        cases = {
+            "end must be after start": event(end="2026-12-23T18:00"),
+            "'summary' is required": event(summary=None),
+            "unknown field 'colour'": event(colour="red"),
+            "a join link": event(more_url="https://" + "zoom" + dot + "us/j/1"),
+            "join details": event(summary="Pass" + "code 1234"),
+            "an email address": event(summary="Write to " + "someone" + at + "example" + dot + "org"),
+            "a phone number": event(summary="Call " + " ".join(["555", "0100", "200"])),
+            "BYSETPOS is not supported": event(repeat="FREQ=MONTHLY;BYSETPOS=1"),
+            "is not an IANA zone": event(timezone="Mars/Olympus"),
+            "does not exist in America/New_York": event(start="2027-03-14T02:30", end="2027-03-14T03:30"),
+        }
+        for why, text in cases.items():
+            name = "events/2026/2026-12-23-test.md"
+            if "2027-03-14" in text:
+                name = "events/2027/2027-03-14-test.md"
+            err = build_errors({name: text})
+            self.assertIn(name, err, why)
+            self.assertIn(why, err)
+
+    def test_the_file_name_follows_the_start(self):
+        self.assertIn("the file's date must be the start's date", build_errors({"events/2026/2026-12-24-test.md": event()}))
+        self.assertIn("put the file in events/2026/", build_errors({"events/2027/2026-12-23-test.md": event()}))
+
+    def test_uids_are_unique(self):
+        err = build_errors({"events/2026/2026-12-23-a.md": event(), "events/2026/2026-12-23-b.md": event()})
+        self.assertIn("is already used by", err)
+
+
+class Rules(unittest.TestCase):
+    def starts(self, start, rule, until=dt.date(2027, 6, 1), excepts=()):
+        r = calgen.parse_rrule(rule, "t")
+        return [s for s in calgen.local_starts(start, r, until, NY) if s not in excepts]
+
+    def test_weekly(self):
+        s = self.starts(dt.datetime(2026, 12, 23, 19), "FREQ=WEEKLY;BYDAY=WE", dt.date(2027, 1, 14))
+        self.assertEqual([x.day for x in s], [23, 30, 6, 13])
+
+    def test_every_other_week(self):
+        s = self.starts(dt.datetime(2026, 12, 9, 19), "FREQ=WEEKLY;INTERVAL=2;BYDAY=WE", dt.date(2027, 1, 31))
+        self.assertEqual([x.date().isoformat() for x in s], ["2026-12-09", "2026-12-23", "2027-01-06", "2027-01-20"])
+
+    def test_monthly_first_and_last(self):
+        s = self.starts(dt.datetime(2027, 1, 1, 18), "FREQ=MONTHLY;BYDAY=1FR;COUNT=3")
+        self.assertEqual([x.date().isoformat() for x in s], ["2027-01-01", "2027-02-05", "2027-03-05"])
+        s = self.starts(dt.datetime(2026, 12, 27, 10), "FREQ=MONTHLY;BYDAY=-1SU", dt.date(2027, 3, 31))
+        self.assertEqual([x.date().isoformat() for x in s], ["2026-12-27", "2027-01-31", "2027-02-28", "2027-03-28"])
+
+    def test_until_in_utc(self):
+        s = self.starts(dt.datetime(2026, 12, 2, 19, 30), "FREQ=WEEKLY;UNTIL=20261231T045959Z")
+        self.assertEqual([x.day for x in s], [2, 9, 16, 23, 30])
+
+    def test_daily_and_days_of_week(self):
+        s = self.starts(dt.datetime(2026, 12, 18, 7, 55), "FREQ=WEEKLY;BYDAY=MO,WE,FR,SA", dt.date(2026, 12, 24))
+        self.assertEqual([x.day for x in s], [18, 19, 21, 23])
+
+    def test_occurrences_keep_wall_time_across_a_clock_change(self):
+        with Calendar({"events/2027/2027-03-07-test.md": event(start="2027-03-07T10:00", end="2027-03-07T11:00",
+                                                               repeat="FREQ=WEEKLY;BYDAY=SU")}) as d:
+            cfg = calgen.load_config(d)
+            ev = calgen.load_events(d, cfg)[0]
+            occ = ev.occurrences(dt.datetime(2027, 3, 1, tzinfo=dt.timezone.utc), dt.datetime(2027, 3, 20, tzinfo=dt.timezone.utc))
+            self.assertEqual([o[1].strftime("%d %H:%M") for o in occ], ["07 15:00", "14 14:00"])
+
+    def test_except(self):
+        with Calendar({"events/2026/2026-12-23-test.md": event(repeat="FREQ=WEEKLY;BYDAY=WE", **{"except": "[2026-12-30T19:00]"})}) as d:
+            cfg = calgen.load_config(d)
+            ev = calgen.load_events(d, cfg)[0]
+            occ = ev.occurrences(dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc), dt.datetime(2027, 1, 10, tzinfo=dt.timezone.utc))
+            self.assertEqual([o[0].day for o in occ], [23, 6])
+
+
+class ICalendar(unittest.TestCase):
+    def test_fold_never_splits_a_character(self):
+        line = "SUMMARY:" + "🌵" * 40
+        folded = calgen.ics_fold(line)
+        for part in folded.split("\r\n"):
+            self.assertLessEqual(len(part.encode("utf-8")), 75)
+        self.assertEqual(folded.replace("\r\n ", ""), line)
+
+    def test_escape_round_trip(self):
+        s = 'One, two; three\\four\nfive'
+        self.assertEqual(calgen.ics_unescape(calgen.ics_escape(s)), s)
+
+    def test_new_york_zone(self):
+        lines = calgen.vtimezone("America/New_York", 2025, 2028)
+        self.assertIn("RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", lines)
+        self.assertIn("RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", lines)
+        self.assertIn("TZOFFSETTO:-0400", lines)
+
+    def test_a_zone_without_daylight_time(self):
+        lines = calgen.vtimezone("Atlantic/Reykjavik", 2025, 2028)
+        self.assertIn("TZOFFSETTO:+0000", lines)
+        self.assertNotIn("BEGIN:DAYLIGHT", lines)
+
+    def test_build_check_and_compare(self):
+        files = {
+            "events/2026/2026-12-23-weekly.md": event(repeat="FREQ=WEEKLY;BYDAY=WE", tags="[online, weekly]",
+                                                       _body="Longer **words**, with a [link](https://example.org/).\n"),
+            "events/2027/2027-02-26-weekend.md": event(uid="weekend", start="2027-02-26", end="2027-02-28", where='"St. Augustine, FL"'),
+            "events/2027/2027-01-01-london.md": event(uid="london", start="2027-01-01T18:30", end="2027-01-01T20:00",
+                                                       timezone="Europe/London", repeat="FREQ=MONTHLY;BYDAY=1FR;COUNT=6"),
+        }
+        with Calendar(files) as d:
+            out = os.path.join(d, "dist")
+            with contextlib.redirect_stdout(io.StringIO()) as buf:
+                self.assertEqual(calgen.check(d, out, dt.date(2026, 12, 17)), 0, buf.getvalue())
+            with open(os.path.join(out, "feeds", "events.json")) as fh:
+                doc = json.load(fh)
+            self.assertEqual(doc["version"], calgen.FEED_VERSION)
+            self.assertEqual({e["uid"] for e in doc["events"]}, {"test-event", "weekend", "london"})
+            for f in ("index.html", "calendar.ics", "feeds/rss.xml", ".nojekyll", "e/weekend/index.html", "ics/london.ics"):
+                self.assertTrue(os.path.exists(os.path.join(out, f)), f)
+            with open(os.path.join(out, "calendar.ics"), "rb") as fh:
+                raw = fh.read()
+            self.assertEqual(calgen.validate_ics_bytes(raw, "calendar.ics"), [])
+            self.assertIn(b"DTEND;VALUE=DATE:20270301", raw)
+            with open(os.path.join(out, "index.html")) as fh:
+                page = fh.read()
+            # Nothing is fetched from another address: no outside script, picture, frame or stylesheet.
+            self.assertNotRegex(page, r'<(script|img|iframe|source|video|audio)[^>]+src="(https?:)?//')
+            import re
+            for tag in re.findall(r"<link [^>]+>", page):
+                if re.search(r'rel="(stylesheet|icon|preload|preconnect|modulepreload)"', tag):
+                    self.assertNotRegex(tag, r'href="(https?:)?//', tag)
+
+    def test_the_validator_catches_a_long_line(self):
+        bad = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nX-LONG:" + b"a" * 80 + b"\r\nEND:VCALENDAR\r\n"
+        self.assertTrue(any("octets" in p for p in calgen.validate_ics_bytes(bad, "x")))
+
+
+def load_sync():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sync_under_test", os.path.join(ROOT, "scripts", "sync.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# A made-up published calendar: every title and name here is invented for the test.
+FEED = "\r\n".join([
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:test", "X-WR-CALNAME:Test Circle", "X-WR-TIMEZONE:America/New_York",
+    *[line for i, (title, rule) in enumerate([
+        ("Circle's Winter Salon", "FREQ=WEEKLY;BYDAY=TH"),
+        ("Consultation between Avery Quill and Tobin Marsh", None),
+        ("Introduction call", None),
+        ("Circle's 1:1 with Avery Quill", None),
+        ("Circle's private planning", None),
+        ("Another Community's Night Meeting", "FREQ=WEEKLY;BYDAY=FR"),
+        ("Coffee with Tobin", None),
+    ]) for line in ["BEGIN:VEVENT", f"UID:test-{i}", "DTSTAMP:20261201T000000Z",
+                    "DTSTART;TZID=America/New_York:20261224T190000", "DTEND;TZID=America/New_York:20261224T200000",
+                    f"SUMMARY:{title}", "DESCRIPTION:Not copied from a local feed.", *([f"RRULE:{rule}"] if rule else []),
+                    "END:VEVENT"]],
+    "END:VCALENDAR", ""])
+
+
+class SyncRules(unittest.TestCase):
+    def test_a_local_feed_comes_across_only_through_its_allowlist(self):
+        sync = load_sync()
+        cal = calgen.read_ics(FEED)[0]
+        src = {"name": "test-local", "feed": "made-up", "uid_prefix": "test", "source_text": "The circle's own published calendar",
+               "only": ["^Circle'?s "], "never": ["(?i)private"], "where": "online", "style": "plain",
+               "summary": "One of the circle's gatherings."}
+        cfg = {"default_timezone": "America/New_York"}
+        out, held = sync.events_from(src, cal, cfg, dt.date(2026, 12, 17), dt.date(2026, 12, 17))
+        self.assertEqual([fm["title"] for fm, _ in out], ["Circle's Winter Salon"])
+        fm, body = out[0]
+        self.assertEqual(fm["source"], "The circle's own published calendar")
+        self.assertNotIn("source_note", {k for k, v in fm.items() if v})
+        self.assertEqual(body, "")  # a local feed's descriptions are not copied
+        reasons = sorted(why for _, why in held)
+        self.assertEqual(reasons.count(sync.HELD_MEETING), 4)  # between, introduction, 1:1, "with" a name
+        self.assertEqual(reasons.count(sync.HELD_NEVER), 1)
+        self.assertEqual(reasons.count(sync.HELD_ONLY), 1)
+
+    def test_apple_rules_are_read(self):
+        sync = load_sync()
+        self.assertEqual(sync.normalize_rrule("FREQ=MONTHLY;BYDAY=SU;BYSETPOS=1"), "FREQ=MONTHLY;BYDAY=1SU")
+        self.assertEqual(sync.normalize_rrule("FREQ=MONTHLY;UNTIL=20261207T045959Z;BYDAY=SU;BYSETPOS=-1"),
+                         "FREQ=MONTHLY;UNTIL=20261207T045959Z;BYDAY=-1SU")
+        self.assertEqual(sync.normalize_rrule("FREQ=WEEKLY;INTERVAL=4;BYDAY=1TU"), "FREQ=WEEKLY;INTERVAL=4;BYDAY=TU")
+        calgen.parse_rrule(sync.normalize_rrule("FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2"), "t")
+
+    def test_a_local_source_without_its_lists_is_refused(self):
+        with Calendar({}) as d:
+            local = os.path.join(d, "sync.local.toml")
+            with open(local, "w") as fh:
+                fh.write('[[source]]\nname = "x"\nfeed = "made-up"\nuid_prefix = "x"\nsource_text = "A calendar"\nonly = ["^X"]\n')
+            with self.assertRaises(SystemExit) as e, contextlib.redirect_stdout(io.StringIO()):
+                load_sync().main(["--root", d])
+            self.assertIn("never", str(e.exception))
+            self.assertNotIn("made-up", str(e.exception))
+
+
+class WearingTheHome(unittest.TestCase):
+    def test_kit_mode_google_first_and_neighbours(self):
+        files = {"events/2026/2026-12-23-test.md": event()}
+        with Calendar(files) as d:
+            with open(os.path.join(d, "calendar.toml"), "a") as fh:
+                fh.write('\n[site]\nmode = "kit"\nname = "A home\'s calendar"\n\n[[neighbours]]\nname = "Next door"\nurl = "https://example.org/calendar/"\n')
+            with contextlib.redirect_stdout(io.StringIO()):
+                calgen.build(d, os.path.join(d, "dist"), dt.date(2026, 12, 17))
+            with open(os.path.join(d, "dist", "index.html")) as fh:
+                page = fh.read()
+            self.assertIn('data-arrival-site="calendar"', page)
+            self.assertIn("window.ARRIVAL_SITE", page)
+            self.assertNotIn("prefers-color-scheme: light", page)  # the kit sets the light, not this page
+            order = [page.index(w) for w in ("Google Calendar.", "Apple Calendar.", "Outlook.", "Any other app")]
+            self.assertEqual(order, sorted(order))
+            self.assertIn("not only on Apple devices", page)
+            self.assertIn('href="https://example.org/calendar/"', page)
+            with open(os.path.join(d, "dist", "e", "test-event", "index.html")) as fh:
+                ev = fh.read()
+            self.assertLess(ev.index("Add to Google Calendar"), ev.index(".ics)"))
+
+
+class Payload(unittest.TestCase):
+    def test_only_a_change_in_the_events_counts(self):
+        a = {"calendar": {}, "events": [{"uid": "a", "title": "A", "next": [], "generated": 1}]}
+        b = json.loads(json.dumps(a))
+        b["generated"] = "later"
+        with tempfile.TemporaryDirectory() as d:
+            pa, pb = os.path.join(d, "a.json"), os.path.join(d, "b.json")
+            json.dump(a, open(pa, "w"))
+            json.dump(b, open(pb, "w"))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(calgen.payload(pa, pb), 3)
+            b["events"][0]["title"] = "A, moved"
+            b["events"].append({"uid": "b", "title": "B", "next": []})
+            json.dump(b, open(pb, "w"))
+            with contextlib.redirect_stdout(io.StringIO()) as buf:
+                self.assertEqual(calgen.payload(pa, pb), 0)
+            sent = json.loads(buf.getvalue())
+            self.assertEqual([e["uid"] for e in sent["added"]], ["b"])
+            self.assertEqual([e["uid"] for e in sent["changed"]], ["a"])
+
+
+if __name__ == "__main__":
+    unittest.main()
