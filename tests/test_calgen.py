@@ -246,7 +246,7 @@ class SyncRules(unittest.TestCase):
     def test_a_local_feed_comes_across_only_through_its_allowlist(self):
         sync = load_sync()
         cal = calgen.read_ics(FEED)[0]
-        src = {"name": "test-local", "feed": "made-up", "uid_prefix": "test", "source_text": "The circle's own published calendar",
+        src = {"name": "test-local", "feed": "made-up", "local_only": True, "uid_prefix": "test", "source_text": "The circle's own published calendar",
                "only": ["^Circle'?s "], "never": ["(?i)private"], "where": "online", "style": "plain",
                "summary": "One of the circle's gatherings."}
         cfg = {"default_timezone": "America/New_York"}
@@ -260,6 +260,17 @@ class SyncRules(unittest.TestCase):
         self.assertEqual(reasons.count(sync.HELD_MEETING), 4)  # between, introduction, 1:1, "with" a name
         self.assertEqual(reasons.count(sync.HELD_NEVER), 1)
         self.assertEqual(reasons.count(sync.HELD_ONLY), 1)
+
+    def test_an_address_for_a_public_source_keeps_its_citation(self):
+        with Calendar({}) as d:
+            with open(os.path.join(d, "sync.toml"), "w") as fh:
+                fh.write('[[source]]\nname = "pub"\npage = "https://example.org/meetings/"\ncalendar = "Test Circle"\nuid_prefix = "t"\n')
+            with open(os.path.join(d, "sync.local.toml"), "w") as fh:
+                fh.write('[[source]]\nname = "pub"\nfeed = "made-up"\nonly = ["x"]\n')
+            with self.assertRaises(SystemExit) as e, contextlib.redirect_stdout(io.StringIO()):
+                load_sync().main(["--root", d])
+            self.assertIn("give only its feed", str(e.exception))
+            self.assertNotIn("made-up", str(e.exception))
 
     def test_apple_rules_are_read(self):
         sync = load_sync()
@@ -296,6 +307,7 @@ class WearingTheHome(unittest.TestCase):
             order = [page.index(w) for w in ("Google Calendar.", "Apple Calendar.", "Outlook.", "Any other app")]
             self.assertEqual(order, sorted(order))
             self.assertIn("not only on Apple devices", page)
+            self.assertIn("adds just that one gathering", page)
             self.assertIn('href="https://example.org/calendar/"', page)
             with open(os.path.join(d, "dist", "e", "test-event", "index.html")) as fh:
                 ev = fh.read()

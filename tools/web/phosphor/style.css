@@ -1,0 +1,484 @@
+/* Phosphor Icons (regular), @phosphor-icons/web 2.1.1, MIT (LICENSE beside this file). A SUBSET: only the 149 icons the
+   homes' arrival kits name, made by scripts/phosphor-subset.py from the full stylesheet (PROVENANCE.md beside this file).
+   Served from the calendar's own address, never a CDN. The @font-face lists only the woff2 kept here. */
+@font-face {
+  font-family: "Phosphor";
+  src:
+    url("./Phosphor.woff2") format("woff2");
+  font-weight: normal;
+  font-style: normal;
+  font-display: block;
+}
+
+.ph {
+  /* use !important to prevent issues with browser extensions that change fonts */
+  font-family: "Phosphor" !important;
+  speak: never;
+  font-style: normal;
+  font-weight: normal;
+  font-variant: normal;
+  text-transform: none;
+  line-height: 1;
+
+  /* Enable Ligatures ================ */
+  letter-spacing: 0;
+  -webkit-font-feature-settings: "liga";
+  -moz-font-feature-settings: "liga=1";
+  -moz-font-feature-settings: "liga";
+  -ms-font-feature-settings: "liga" 1;
+  font-feature-settings: "liga";
+  -webkit-font-variant-ligatures: discretionary-ligatures;
+  font-variant-ligatures: discretionary-ligatures;
+
+  /* Better Font Rendering =========== */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.ph.ph-address-book:before {
+  content: "\e6f8";
+}
+.ph.ph-archive:before {
+  content: "\e00c";
+}
+.ph.ph-arrow-left:before {
+  content: "\e058";
+}
+.ph.ph-arrow-right:before {
+  content: "\e06c";
+}
+.ph.ph-arrow-square-out:before {
+  content: "\e5de";
+}
+.ph.ph-arrow-up-right:before {
+  content: "\e092";
+}
+.ph.ph-bank:before {
+  content: "\e0b4";
+}
+.ph.ph-bird:before {
+  content: "\e72c";
+}
+.ph.ph-book-bookmark:before {
+  content: "\e0e4";
+}
+.ph.ph-book-open-text:before {
+  content: "\e8f2";
+}
+.ph.ph-books:before {
+  content: "\e758";
+}
+.ph.ph-browser:before {
+  content: "\e0f4";
+}
+.ph.ph-browsers:before {
+  content: "\e0f6";
+}
+.ph.ph-buildings:before {
+  content: "\e102";
+}
+.ph.ph-butterfly:before {
+  content: "\ea6e";
+}
+.ph.ph-calendar:before {
+  content: "\e108";
+}
+.ph.ph-calendar-blank:before {
+  content: "\e10a";
+}
+.ph.ph-calendar-check:before {
+  content: "\e712";
+}
+.ph.ph-calendar-dots:before {
+  content: "\e7b4";
+}
+.ph.ph-caret-down:before {
+  content: "\e136";
+}
+.ph.ph-caret-left:before {
+  content: "\e138";
+}
+.ph.ph-caret-right:before {
+  content: "\e13a";
+}
+.ph.ph-chat:before {
+  content: "\e15c";
+}
+.ph.ph-chat-circle-dots:before {
+  content: "\e16c";
+}
+.ph.ph-chat-circle-text:before {
+  content: "\e16e";
+}
+.ph.ph-chats-circle:before {
+  content: "\e17e";
+}
+.ph.ph-chats-teardrop:before {
+  content: "\e180";
+}
+.ph.ph-check:before {
+  content: "\e182";
+}
+.ph.ph-check-circle:before {
+  content: "\e184";
+}
+.ph.ph-circle:before {
+  content: "\e18a";
+}
+.ph.ph-circle-half:before {
+  content: "\e18c";
+}
+.ph.ph-clock-counter-clockwise:before {
+  content: "\e1a0";
+}
+.ph.ph-code:before {
+  content: "\e1bc";
+}
+.ph.ph-coin:before {
+  content: "\e60e";
+}
+.ph.ph-compass:before {
+  content: "\e1c8";
+}
+.ph.ph-compass-tool:before {
+  content: "\ea0e";
+}
+.ph.ph-confetti:before {
+  content: "\e81a";
+}
+.ph.ph-copy:before {
+  content: "\e1ca";
+}
+.ph.ph-cube:before {
+  content: "\e1da";
+}
+.ph.ph-currency-btc:before {
+  content: "\e618";
+}
+.ph.ph-currency-eth:before {
+  content: "\eada";
+}
+.ph.ph-cursor:before {
+  content: "\e1dc";
+}
+.ph.ph-cursor-click:before {
+  content: "\e7c8";
+}
+.ph.ph-desk:before {
+  content: "\ed16";
+}
+.ph.ph-desktop:before {
+  content: "\e560";
+}
+.ph.ph-device-mobile:before {
+  content: "\e1e0";
+}
+.ph.ph-discord-logo:before {
+  content: "\e61a";
+}
+.ph.ph-door:before {
+  content: "\e61c";
+}
+.ph.ph-door-open:before {
+  content: "\e7e6";
+}
+.ph.ph-dots-three-circle:before {
+  content: "\e200";
+}
+.ph.ph-download-simple:before {
+  content: "\e20c";
+}
+.ph.ph-envelope-simple:before {
+  content: "\e218";
+}
+.ph.ph-eraser:before {
+  content: "\e21e";
+}
+.ph.ph-file-text:before {
+  content: "\e23a";
+}
+.ph.ph-flame:before {
+  content: "\e624";
+}
+.ph.ph-flask:before {
+  content: "\e79e";
+}
+.ph.ph-flower-lotus:before {
+  content: "\e6cc";
+}
+.ph.ph-folder-open:before {
+  content: "\e256";
+}
+.ph.ph-function:before {
+  content: "\ebe4";
+}
+.ph.ph-gavel:before {
+  content: "\ea32";
+}
+.ph.ph-gift:before {
+  content: "\e276";
+}
+.ph.ph-github-logo:before {
+  content: "\e576";
+}
+.ph.ph-globe:before {
+  content: "\e288";
+}
+.ph.ph-globe-hemisphere-west:before {
+  content: "\e28c";
+}
+.ph.ph-globe-simple:before {
+  content: "\e28e";
+}
+.ph.ph-graduation-cap:before {
+  content: "\e62c";
+}
+.ph.ph-graph:before {
+  content: "\eb58";
+}
+.ph.ph-hand-heart:before {
+  content: "\e810";
+}
+.ph.ph-hand-palm:before {
+  content: "\e57e";
+}
+.ph.ph-hand-waving:before {
+  content: "\e580";
+}
+.ph.ph-handshake:before {
+  content: "\e582";
+}
+.ph.ph-hash:before {
+  content: "\e2a2";
+}
+.ph.ph-heart:before {
+  content: "\e2a8";
+}
+.ph.ph-hourglass-medium:before {
+  content: "\e2b8";
+}
+.ph.ph-house:before {
+  content: "\e2c2";
+}
+.ph.ph-house-simple:before {
+  content: "\e2c6";
+}
+.ph.ph-identification-card:before {
+  content: "\e2c8";
+}
+.ph.ph-images:before {
+  content: "\e836";
+}
+.ph.ph-info:before {
+  content: "\e2ce";
+}
+.ph.ph-leaf:before {
+  content: "\e2da";
+}
+.ph.ph-lifebuoy:before {
+  content: "\e63a";
+}
+.ph.ph-lightbulb:before {
+  content: "\e2dc";
+}
+.ph.ph-lightning:before {
+  content: "\e2de";
+}
+.ph.ph-link:before {
+  content: "\e2e2";
+}
+.ph.ph-list:before {
+  content: "\e2f0";
+}
+.ph.ph-list-checks:before {
+  content: "\eadc";
+}
+.ph.ph-lock-key:before {
+  content: "\e2fe";
+}
+.ph.ph-lock-simple:before {
+  content: "\e308";
+}
+.ph.ph-magnifying-glass:before {
+  content: "\e30c";
+}
+.ph.ph-map-pin:before {
+  content: "\e316";
+}
+.ph.ph-map-trifold:before {
+  content: "\e31a";
+}
+.ph.ph-megaphone:before {
+  content: "\e324";
+}
+.ph.ph-newspaper:before {
+  content: "\e344";
+}
+.ph.ph-newspaper-clipping:before {
+  content: "\e346";
+}
+.ph.ph-note:before {
+  content: "\e348";
+}
+.ph.ph-note-pencil:before {
+  content: "\e34c";
+}
+.ph.ph-notebook:before {
+  content: "\e34e";
+}
+.ph.ph-octagon:before {
+  content: "\e38e";
+}
+.ph.ph-option:before {
+  content: "\e8a8";
+}
+.ph.ph-package:before {
+  content: "\e390";
+}
+.ph.ph-palette:before {
+  content: "\e6c8";
+}
+.ph.ph-paper-plane-tilt:before {
+  content: "\e398";
+}
+.ph.ph-path:before {
+  content: "\e39c";
+}
+.ph.ph-pause:before {
+  content: "\e39e";
+}
+.ph.ph-phone:before {
+  content: "\e3b8";
+}
+.ph.ph-planet:before {
+  content: "\e652";
+}
+.ph.ph-plant:before {
+  content: "\ebae";
+}
+.ph.ph-play:before {
+  content: "\e3d0";
+}
+.ph.ph-plugs-connected:before {
+  content: "\eb5a";
+}
+.ph.ph-presentation:before {
+  content: "\e654";
+}
+.ph.ph-qr-code:before {
+  content: "\e3e6";
+}
+.ph.ph-question:before {
+  content: "\e3e8";
+}
+.ph.ph-radio:before {
+  content: "\e77e";
+}
+.ph.ph-receipt:before {
+  content: "\e3ec";
+}
+.ph.ph-record:before {
+  content: "\e3ee";
+}
+.ph.ph-resize:before {
+  content: "\ed6e";
+}
+.ph.ph-rss:before {
+  content: "\e400";
+}
+.ph.ph-rss-simple:before {
+  content: "\e402";
+}
+.ph.ph-scales:before {
+  content: "\e750";
+}
+.ph.ph-scroll:before {
+  content: "\eb7a";
+}
+.ph.ph-seal-check:before {
+  content: "\e606";
+}
+.ph.ph-seal-question:before {
+  content: "\e608";
+}
+.ph.ph-share-network:before {
+  content: "\e408";
+}
+.ph.ph-shield-check:before {
+  content: "\e40c";
+}
+.ph.ph-shooting-star:before {
+  content: "\ecfa";
+}
+.ph.ph-sign-in:before {
+  content: "\e428";
+}
+.ph.ph-signature:before {
+  content: "\ebac";
+}
+.ph.ph-signpost:before {
+  content: "\e89c";
+}
+.ph.ph-sliders-horizontal:before {
+  content: "\e434";
+}
+.ph.ph-sparkle:before {
+  content: "\e6a2";
+}
+.ph.ph-square:before {
+  content: "\e45e";
+}
+.ph.ph-stack:before {
+  content: "\e466";
+}
+.ph.ph-sun:before {
+  content: "\e472";
+}
+.ph.ph-sun-horizon:before {
+  content: "\e5b6";
+}
+.ph.ph-telegram-logo:before {
+  content: "\e5bc";
+}
+.ph.ph-text-aa:before {
+  content: "\e6ee";
+}
+.ph.ph-text-align-left:before {
+  content: "\e484";
+}
+.ph.ph-translate:before {
+  content: "\e4a2";
+}
+.ph.ph-tree-structure:before {
+  content: "\e67c";
+}
+.ph.ph-users-four:before {
+  content: "\e68c";
+}
+.ph.ph-users-three:before {
+  content: "\e68e";
+}
+.ph.ph-video:before {
+  content: "\e740";
+}
+.ph.ph-video-camera:before {
+  content: "\e4da";
+}
+.ph.ph-wallet:before {
+  content: "\e68a";
+}
+.ph.ph-whatsapp-logo:before {
+  content: "\e5d0";
+}
+.ph.ph-wind:before {
+  content: "\e5d2";
+}
+.ph.ph-wrench:before {
+  content: "\e5d4";
+}
+.ph.ph-x:before {
+  content: "\e4f6";
+}
+.ph.ph-youtube-logo:before {
+  content: "\e4fc";
+}

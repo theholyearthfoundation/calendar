@@ -87,6 +87,8 @@ def head(cfg: dict, title: str, desc: str, base: str, canonical: str, theme_head
         light = ('<script>window.ARRIVAL_SITE = ' + json.dumps({"name": site.get("name", cfg["name"]), "what": site.get("what", cfg["description"])})
                  .replace("</", "<\\/") + ';</script>\n')
         attrs = f' data-arrival-site="{ESC(site.get("arrival_site", "calendar"))}" data-arrival-splash="off"'
+        # The kit draws its buttons and menu with the Phosphor icon font: the calendar serves its own copy.
+        light += f'<link rel="stylesheet" href="{base}phosphor/style.css">\n'
     else:
         light = ('<script>/* The light, before the first paint: the light chosen on this home\'s porch if it keeps one, else the system\'s. */\n'
                  '(function(){var d=document.documentElement,k=d.getAttribute("data-theme-key"),t=null;try{if(k)t=localStorage.getItem(k)}catch(e){}\n'
@@ -229,6 +231,7 @@ def write_site(root: str, out: str, cfg: dict, events: list, doc: dict, occ: lis
 <div id="cal-month" class="cal-month" hidden></div>
 <p class="cal-more-wrap"><button type="button" class="cal-btn" id="cal-more" hidden>{ESC(words['show_more'])}</button></p>
 </section>
+{fill(read_theme(root, "after-board.html"), {'base': ''})}
 <section class="cal-subscribe" aria-labelledby="sub-h">
 <h2 id="sub-h">{ESC(words['subscribe'])}</h2>
 <p>Follow the whole calendar in your own app, and it stays up to date as this calendar changes. Each step is the one the app's own help gives.</p>
@@ -240,6 +243,7 @@ def write_site(root: str, out: str, cfg: dict, events: list, doc: dict, occ: lis
 <li><strong>Any other app:</strong> the .ics feed, <a href="calendar.ics">calendar.ics</a>, at the address above.</li>
 </ol>
 <p class="cal-note">The .ics feed is a plain calendar file: it works in Apple Calendar, Outlook, Thunderbird and most mail apps, not only on Apple devices.</p>
+<p class="cal-note cal-less">Want less than the whole calendar? Each gathering's own .ics ("Apple, Outlook or any app" beside it) adds just that one gathering, and nothing else.</p>
 <p class="cal-feeds">For other sites: <a href="feeds/events.json">events.json</a> · <a href="feeds/rss.xml">rss.xml</a> · <a href="calendar.ics">calendar.ics</a></p>
 </section>
 {neighbours}
@@ -265,6 +269,10 @@ def write_site(root: str, out: str, cfg: dict, events: list, doc: dict, occ: lis
     # Static files: the stylesheet and script, the home's theme, the flyers.
     for f in ("calendar.css", "calendar.js"):
         shutil.copyfile(os.path.join(calgen.HERE, "web", f), os.path.join(out, f))
+    if cfg.get("site", {}).get("mode") == "kit":
+        os.makedirs(os.path.join(out, "phosphor"), exist_ok=True)
+        for f in os.listdir(os.path.join(calgen.HERE, "web", "phosphor")):
+            shutil.copyfile(os.path.join(calgen.HERE, "web", "phosphor", f), os.path.join(out, "phosphor", f))
     tdir = os.path.join(root, "theme")
     if os.path.isdir(tdir):
         # The home's look, its folders included (an art bar's pictures, say); never its HTML pieces, which are read above.
@@ -378,6 +386,7 @@ def write_event_page(root, out, cfg, ev, doc, theme_head, header, footer, words,
 {('<dt>Tags</dt><dd>' + ''.join(f'<span class="cal-tag">{ESC(t)}</span>' for t in ev.tags) + '</dd>') if ev.tags else ''}
 </dl>
 <ul class="cal-event-acts">{''.join(acts)}</ul>
+<p class="cal-note cal-less">The .ics here adds just this one gathering to your calendar, not the whole calendar.</p>
 {flyer}
 {('<div class="cal-body-text">' + body + '</div>') if body else ''}
 <p class="cal-source">Read from {source_html}{src_note} on {rd.day} {rd:%B %Y}.</p>

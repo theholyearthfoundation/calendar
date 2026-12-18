@@ -187,7 +187,10 @@ KIT_CSS = """
 .cal-kit-top { position: sticky; top: 0; z-index: 30; background: color-mix(in srgb, var(--background) 88%, transparent);
   backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
 .cal-kit-top .cal-top-in { max-width: 68rem; margin: 0 auto; padding: 0.4rem clamp(1rem, 4vw, 2.5rem); display: flex;
-  align-items: center; gap: 0.8rem; min-height: 3.5rem; }
+  flex-wrap: nowrap; align-items: center; gap: 0.8rem; min-height: 3.5rem; }
+.cal-kit-top .cal-brand { flex: none; }
+/* On a phone the brand takes its own row, so nothing is pushed off the screen. */
+@media (max-width: 40rem) { .cal-kit-top .cal-top-in { flex-wrap: wrap; } }
 .cal-kit-top arrival-nav { flex: 1 1 auto; min-width: 0; }
 .cal-kit-top .cal-fallback-nav { flex: 1 1 auto; }
 .cal-kit-top arrival-nav:defined + .cal-fallback-nav { display: none; }

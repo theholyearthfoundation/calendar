@@ -331,7 +331,7 @@ def events_from(src: dict, cal: dict, cfg: dict, today: dt.date, read_day: dt.da
         if style == "recovery" and TITLE_PERSON.search(title):
             held.append((title, HELD_PERSON))
             continue
-        if src.get("feed"):
+        if src.get("local_only"):
             if any(re.search(p, title) for p in src["never"]):
                 held.append((title, HELD_NEVER))
                 continue
@@ -340,7 +340,7 @@ def events_from(src: dict, cal: dict, cfg: dict, today: dt.date, read_day: dt.da
                 continue
         lines = []
         dprop = calgen.prop(c, "DESCRIPTION")
-        if dprop and src.get("description", not src.get("feed")):
+        if dprop and src.get("description", not src.get("local_only")):
             lines = text_of(dprop[1])
         info = kind_lines(lines) if style == "entheo" else None
         loc = prop_val(c, "LOCATION") or ""
@@ -420,9 +420,9 @@ def events_from(src: dict, cal: dict, cfg: dict, today: dt.date, read_day: dt.da
             "ticketing_url": info["register"] if info and info["register"] and src.get("ticketing", True) else None,
             "more_url": src.get("more_url"),
             "tags": sorted(set(t for t in tags if t)),
-            "source": src.get("source_text") if src.get("feed") else src["page"],
+            "source": src["page"] if src.get("page") else src.get("source_text"),
             "source_read": read_day.isoformat(),
-            "source_note": None if src.get("feed") else f"{src['calendar']}, the public Google Calendar on that page",
+            "source_note": f"{src['calendar']}, the public Google Calendar on that page" if src.get("page") else None,
             "sync": src["name"],
             "sync_key": key,
         }
@@ -486,6 +486,20 @@ def main(argv) -> int:
     if os.path.isfile(local_path):
         with open(local_path, "rb") as fh:
             local = tomllib.load(fh).get("source", [])
+        public = {s_["name"]: s_ for s_ in sources}
+        only_local = []
+        for src in local:
+            if src.get("name") in public:
+                # An address for a public source: the same calendar, read from its address instead of found on its page
+                # (GitHub Actions keeps the addresses in a secret). Everything else, the citation included, stays the
+                # public source's own; the calendar's name is still checked against the feed.
+                if not src.get("feed") or set(src) - {"name", "feed"}:
+                    raise SystemExit(f"sync.local.toml: {src['name']!r} names a public source: give only its feed")
+                public[src["name"]]["feed"] = src["feed"]
+                continue
+            src["local_only"] = True
+            only_local.append(src)
+        local = only_local
         for src in local:
             for k in ("name", "feed", "uid_prefix", "source_text"):
                 if not src.get(k):
@@ -511,6 +525,7 @@ def main(argv) -> int:
     want: dict = {}
     pages: dict = {}
     total_held = []
+    read_ok = set()  # sources read today: only these may retire event files
     for src in sources:
         if a.only and src["name"] != a.only:
             continue
@@ -525,10 +540,11 @@ def main(argv) -> int:
                 print(f"! {src['name']}: the local feed is not the calendar this source names")
                 continue
             evs, held = events_from(src, comps[0], cfg, today, read_day)
+            read_ok.add(src["name"])
             total_held += [(src["name"], why) for _, why in held]
             for fm, body in evs:
                 want[(src["name"], fm["sync_key"])] = (fm, body)
-            print(f"{src['name']}: {len(evs)} events now or ahead in {src['source_text']}" + (f", {len(held)} held back" if held else ""))
+            print(f"{src['name']}: {len(evs)} events now or ahead in {src.get('source_text') or src['calendar']!r}" + (f", {len(held)} held back" if held else ""))
             continue
         for k in ("name", "page", "calendar", "uid_prefix"):
             if not src.get(k):
@@ -548,6 +564,7 @@ def main(argv) -> int:
             print(f"! {src['name']}: no public calendar named {src['calendar']!r} on {src['page']} today")
             continue
         evs, held = events_from(src, cal, cfg, today, read_day)
+        read_ok.add(src["name"])
         total_held += [(src["name"], why) for _, why in held]
         for fm, body in evs:
             want[(src["name"], fm["sync_key"])] = (fm, body)
@@ -592,7 +609,8 @@ def main(argv) -> int:
     for key, (rel, fm, body, txt) in sorted(have.items()):
         if a.only and key[0] != a.only:
             continue
-        if key[0] in {s["name"] for s in sources} and key not in want:
+        # A source that could not be read today retires nothing: its events stay as they were.
+        if key[0] in read_ok and key not in want:
             changes += 1
             print(f"--- {rel}: no longer on the source (or ended): moves to events/retired/")
             if a.write:
