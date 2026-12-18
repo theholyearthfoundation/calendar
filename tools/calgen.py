@@ -1171,18 +1171,14 @@ def check(root: str, out: str, today: dt.date | None = None) -> int:
             p = os.path.join(dirpath, f)
             with open(p, encoding="utf-8") as fh:
                 text = fh.read()
-            # Drawings are numbers, not text: an inline SVG's coordinates are not a phone number.
-            text = re.sub(r"<svg\b.*?</svg>", " ", text, flags=re.S)
             text = re.sub(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?Z?)?|\d{8}(T\d{6}Z?)?|\b\d{12,13}\b", " ", text)
             for pat, what in cfg["_forbid"]:
                 for m in pat.finditer(text):
                     probs.append(f"{os.path.relpath(p, out)}: {what} found: {m.group(0)[:4]}…")
     if probs:
         print("check: FAILED")
-        for p in probs[:25]:
+        for p in probs:
             print("  " + p)
-        if len(probs) > 25:
-            print(f"  … and {len(probs) - 25} more")
         return 1
     print(f"check: {len(events)} events; {len(files)} .ics files valid; every event in calendar.ics matches "
           f"feeds/events.json ({seen} of {len(doc['events'])}); no join link, passcode, address or phone number in {out}")
