@@ -75,3 +75,9 @@
 .cal-kit-top .cal-fallback-nav { flex: 1 1 auto; }
 .cal-kit-top arrival-nav:defined + .cal-fallback-nav { display: none; }
 .cal-kit-foot { max-width: 68rem; margin: 0 auto; padding: 0 clamp(1rem, 4vw, 2.5rem); }
+
+/* The home's bar stays one row; the kit folds its menu into More, as on the porch. */
+.cal-kit-top .cal-top-in { flex-wrap: nowrap; }
+.cal-kit-top .cal-brand { flex: none; }
+/* On a phone the brand takes its own row, so nothing is pushed off the screen. */
+@media (max-width: 40rem) { .cal-kit-top .cal-top-in { flex-wrap: wrap; } }
