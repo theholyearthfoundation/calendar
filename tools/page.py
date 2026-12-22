@@ -149,6 +149,7 @@ def words_of(cfg: dict) -> dict:
         "more": "More, and how to join", "subscribe": "Add this calendar to yours", "upcoming": "Upcoming", "month": "Month",
         "all": "All", "back": "All events", "whats_on": "What's on", "show_more": "Show two more weeks",
         "google": "Add to Google Calendar", "nothing": "Nothing in these days.", "neighbours": "Neighbouring calendars",
+        "find": "Find a gathering", "find_hint": "Title, place or tag", "clear": "Clear",
     }
     w.update(cfg["words"])
     return w
@@ -222,6 +223,7 @@ def write_site(root: str, out: str, cfg: dict, events: list, doc: dict, occ: lis
 <button type="button" class="cal-chip" aria-pressed="false" data-view="month">{ESC(words['month'])}</button>
 </div>
 </div>
+{find_block(words)}
 <div class="cal-tags" role="group" aria-label="Show only" hidden>
 <button type="button" class="cal-chip" aria-pressed="true" data-tag="">{ESC(words['all'])}</button>{tag_buttons}
 </div>
@@ -296,6 +298,18 @@ def write_site(root: str, out: str, cfg: dict, events: list, doc: dict, occ: lis
     calgen.write(nf, head(cfg, "Not here", cfg["description"], cfg["base_url"], cfg["base_url"], theme_head).replace(
         'href="theme/', f'href="{cfg["base_url"]}theme/').replace('href="calendar.css', f'href="{cfg["base_url"]}calendar.css') +
         f'<body class="cal-body"><main id="main" class="cal"><h1>This page is not here.</h1><p><a href="{ESC(cfg["base_url"])}">{ESC(cfg["name"])}</a></p></main></body></html>\n')
+
+
+def find_block(words: dict) -> str:
+    """The search field at the top of the board. Hidden until calendar.js shows it: without JavaScript the whole list
+    simply shows. What is typed is never kept, sent or written into the address."""
+    return (f'<div class="cal-find" role="search" hidden>'
+            f'<label class="cal-find-label" for="cal-find">{ESC(words["find"])}</label>'
+            f'<div class="cal-find-row"><input id="cal-find" class="cal-find-input" type="search" autocomplete="off" '
+            f'autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="{ESC(words["find_hint"])}" '
+            f'aria-describedby="cal-find-count">'
+            f'<button type="button" class="cal-btn cal-find-clear" hidden>{ESC(words["clear"])}</button></div>'
+            f'<p class="cal-find-count" id="cal-find-count" role="status" aria-live="polite"></p></div>')
 
 
 def remembers_block(cfg: dict, words: dict) -> str:

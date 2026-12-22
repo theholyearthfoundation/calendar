@@ -314,6 +314,23 @@ class WearingTheHome(unittest.TestCase):
             self.assertLess(ev.index("Add to Google Calendar"), ev.index(".ics)"))
 
 
+class FindingAGathering(unittest.TestCase):
+    def test_the_search_field_is_on_the_board_and_hidden_without_javascript(self):
+        files = {"events/2026/2026-12-23-test.md": event(tags="[walk]")}
+        with Calendar(files) as d:
+            with contextlib.redirect_stdout(io.StringIO()):
+                calgen.build(d, os.path.join(d, "dist"), dt.date(2026, 12, 17))
+            with open(os.path.join(d, "dist", "index.html")) as fh:
+                page = fh.read()
+            with open(os.path.join(d, "dist", "e", "test-event", "index.html")) as fh:
+                ev = fh.read()
+        self.assertIn('<div class="cal-find" role="search" hidden>', page)  # without JavaScript the whole list shows
+        self.assertIn('<label class="cal-find-label" for="cal-find">Find a gathering</label>', page)
+        self.assertIn('id="cal-find-count" role="status" aria-live="polite"', page)
+        self.assertLess(page.index('class="cal-find"'), page.index('id="cal-list"'))
+        self.assertNotIn('class="cal-find"', ev)  # an event's own page has nothing to search
+
+
 class Payload(unittest.TestCase):
     def test_only_a_change_in_the_events_counts(self):
         a = {"calendar": {}, "events": [{"uid": "a", "title": "A", "next": [], "generated": 1}]}

@@ -1,5 +1,5 @@
 /* The calendar's one script. It shows times in the visitor's own zone (each event's own zone beside it), adds the
-   month view, the tag filter and the copy button, and remembers one thing: the view last chosen, under
+   month view, the tag filter, the search field and the copy button, and remembers one thing: the view last chosen, under
    <prefix>view, unless the browser sends Global Privacy Control. It fetches nothing. Without it, the page is whole. */
 (function () {
   "use strict";
@@ -66,7 +66,7 @@
   data.events.forEach(function (e) { events[e.uid] = e; });
   var occ = data.occ;
   var W = data.words;
-  var state = { view: kept() === "month" ? "month" : "list", tag: "", days: 14, month: null, picked: null };
+  var state = { view: kept() === "month" ? "month" : "list", tag: "", days: 14, shownDays: 14, month: null, picked: null, q: "" };
   var list = document.getElementById("cal-list");
   var month = document.getElementById("cal-month");
   var status = document.getElementById("cal-status");
@@ -74,9 +74,26 @@
   var zoneLine = document.getElementById("cal-zone");
   if (zoneLine && zone) zoneLine.textContent = "Times are shown in your time zone, " + city(zone) + ". Where an event keeps another zone, its own time is beside it.";
 
+  /* Find a gathering: every word typed must appear in the gathering's title, description, place, tags or home.
+     Capitals and accents do not count. What is typed is never kept or sent anywhere. */
+  function fold(s) {
+    s = String(s || "").toLowerCase().replace(/[\u2018\u2019]/g, "'");
+    return s.normalize ? s.normalize("NFD").replace(/[\u0300-\u036f]/g, "") : s;
+  }
+  var hay = {}, terms = [];
+  data.events.forEach(function (e) { hay[e.uid] = fold([e.title, e.summary, e.where, (e.tags || []).join(" "), e.home || ""].join(" \n ")); });
+  function wanted(e) {
+    for (var i = 0; i < terms.length; i++) if (hay[e.uid].indexOf(terms[i]) < 0) return false;
+    return true;
+  }
+  function tagOk(e) { return !state.tag || e.tags.indexOf(state.tag) >= 0; }
+  var upcoming = {}, startedAt = Date.now();
+  occ.forEach(function (o) { if (o.e >= startedAt) upcoming[o.u] = true; });
+  var total = Object.keys(upcoming).length;
+
   function matches(o) {
     var e = events[o.u];
-    return e && (!state.tag || e.tags.indexOf(state.tag) >= 0);
+    return e && tagOk(e) && wanted(e);
   }
   function dayKey(o) {
     if (o.d) return +o.d.replace(/-/g, "");  // an all-day event keeps its own date, wherever the visitor is
@@ -116,7 +133,15 @@
   }
 
   function renderList() {
-    var now = Date.now(), until = now + state.days * 864e5;
+    var now = Date.now(), days = state.days;
+    if (terms.length) {
+      /* While searching, reach far enough ahead to show the next matching date, two weeks at a time. */
+      var first = null;
+      occ.forEach(function (o) { if (o.e >= now && matches(o) && (!first || o.s < first.s)) first = o; });
+      if (first && first.s >= now + days * 864e5) days = (Math.floor((first.s - now) / (14 * 864e5)) + 1) * 14;
+    }
+    state.shownDays = days;
+    var until = now + days * 864e5;
     var shown = occ.filter(function (o) { return o.e >= now && o.s < until && matches(o); });
     var frag = document.createDocumentFragment(), last = null, ul = null;
     shown.forEach(function (o) {
@@ -130,12 +155,13 @@
       ul.appendChild(item(o));
     });
     list.textContent = "";
-    if (!shown.length) list.appendChild(el("p", { "class": "cal-empty" }, W.nothing));
+    if (!shown.length) list.appendChild(el("p", { "class": "cal-empty" }, terms.length ? noMatch() : W.nothing));
     list.appendChild(frag);
     localise(list);
     var later = occ.some(function (o) { return o.s >= until && matches(o); });
     more.hidden = !later;
-    say(shown.length + (shown.length === 1 ? " gathering" : " gatherings") + " in the next " + state.days + " days" + (state.tag ? ", tagged " + state.tag : "") + ".");
+    if (!report(shown.length, "in the next " + days + " days"))
+      say(shown.length + (shown.length === 1 ? " gathering" : " gatherings") + " in the next " + state.days + " days" + (state.tag ? ", tagged " + state.tag : "") + ".");
   }
 
   function renderMonth() {
@@ -198,12 +224,46 @@
       byDay[pick].forEach(function (o) { ul.appendChild(item(o)); });
       detail.appendChild(ul);
     } else {
-      detail.appendChild(el("p", { "class": "cal-empty" }, W.nothing));
+      detail.appendChild(el("p", { "class": "cal-empty" }, terms.length ? noMatch() : W.nothing));
     }
     month.appendChild(detail);
     localise(detail);
     more.hidden = true;
-    say(total + (total === 1 ? " gathering" : " gatherings") + " in " + fmtMonth.format(first) + (state.tag ? ", tagged " + state.tag : "") + ".");
+    if (!report(total, "in " + fmtMonth.format(first)))
+      say(total + (total === 1 ? " gathering" : " gatherings") + " in " + fmtMonth.format(first) + (state.tag ? ", tagged " + state.tag : "") + ".");
+  }
+
+  /* While searching, the line under the field says how many gatherings match, and the status line stays quiet, so a
+     screen reader hears one sentence, once typing pauses. Returns false when nothing is being searched. */
+  var findCount = document.getElementById("cal-find-count"), findTimer = null;
+  function tagLabel() {
+    var b = document.querySelector('.cal-tags button[aria-pressed="true"]');
+    return b ? b.textContent : state.tag;
+  }
+  function noMatch() { return "Nothing matches \u201c" + state.q + "\u201d" + (state.tag ? " under " + tagLabel() : "") + ". Try fewer words, or clear the search."; }
+  function report(dates, span) {
+    clearTimeout(findTimer);
+    if (!terms.length || !findCount) { if (findCount) findCount.textContent = ""; return false; }
+    say("");
+    var n = 0;
+    data.events.forEach(function (e) { if (upcoming[e.uid] && tagOk(e) && wanted(e)) n++; });
+    var text = n + " of " + total + (total === 1 ? " gathering" : " gatherings") + (n === 1 ? " matches" : " match") + " \u201c" + state.q + "\u201d" +
+      (state.tag ? " under " + tagLabel() : "") + (n ? ": " + dates + (dates === 1 ? " date " : " dates ") + span : "") + ".";
+    findTimer = setTimeout(function () { findCount.textContent = text; }, 250);
+    return true;
+  }
+  /* In the month view, a search that finds nothing in the month shown turns to the month of the next match. */
+  function jumpMonth() {
+    if (!terms.length) return;
+    var now = new Date(), nowMs = now.getTime(), here = false, next = null;
+    if (!state.month) state.month = new Date(now.getFullYear(), now.getMonth(), 1);
+    var ym = state.month.getFullYear() * 100 + state.month.getMonth() + 1;
+    occ.forEach(function (o) {
+      if (!matches(o)) return;
+      if (Math.floor(dayKey(o) / 100) === ym) here = true;
+      if (o.e >= nowMs && (!next || o.s < next.s)) next = o;
+    });
+    if (!here && next) { var k = dayKey(next); state.month = new Date(Math.floor(k / 10000), Math.floor(k / 100) % 100 - 1, 1); }
   }
 
   var sayTimer = null;
@@ -212,7 +272,7 @@
   function render() {
     list.hidden = state.view !== "list";
     month.hidden = state.view !== "month";
-    if (state.view === "list") renderList(); else renderMonth();
+    if (state.view === "list") renderList(); else { jumpMonth(); renderMonth(); }
   }
 
   function press(group, attr, value) {
@@ -239,8 +299,28 @@
     state.picked = null;
     render();
   });
-  more.addEventListener("click", function () { state.days += 14; renderList(); });
+  more.addEventListener("click", function () { state.days = state.shownDays + 14; renderList(); });
   press(".cal-views", "data-view", state.view);
+
+  var findBox = document.querySelector(".cal-find"), findInput = document.getElementById("cal-find"),
+    findClear = document.querySelector(".cal-find-clear");
+  function setQuery(v) {
+    state.q = v.replace(/\s+/g, " ").trim();
+    terms = fold(state.q).split(" ").filter(Boolean);
+    if (findClear) findClear.hidden = !v;
+  }
+  if (findBox && findInput) {
+    findBox.hidden = false;
+    var asked = "";
+    try { asked = new URLSearchParams(location.search).get("q") || ""; } catch (e) {}  // a link may ask for a search; it is never written back
+    if (asked && !findInput.value) findInput.value = asked.slice(0, 200);
+    setQuery(findInput.value);
+    findInput.addEventListener("input", function () { setQuery(findInput.value); state.picked = null; render(); });
+    findInput.addEventListener("keydown", function (ev) {
+      if ((ev.key === "Escape" || ev.key === "Esc") && findInput.value) { ev.preventDefault(); findInput.value = ""; setQuery(""); state.picked = null; render(); }
+    });
+    if (findClear) findClear.addEventListener("click", function () { findInput.value = ""; setQuery(""); state.picked = null; render(); findInput.focus(); });
+  }
 
   var copy = document.querySelector("[data-copy]"), copied = document.querySelector(".cal-copied");
   if (copy && navigator.clipboard) {

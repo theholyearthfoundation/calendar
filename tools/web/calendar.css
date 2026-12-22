@@ -72,6 +72,23 @@ body.cal-body {
 .cal-zone, .cal-status { color: var(--muted); font-size: 0.92rem; margin: 0.6rem 0 0; }
 .cal-status:empty { display: none; }
 
+/* Find a gathering: one field at the top of the board, in the home's own tones. */
+.cal-find { margin: 0.9rem 0 0.2rem; }
+.cal-find-label { display: block; margin: 0 0 0.3rem; font-weight: 600; font-size: 0.92rem; color: var(--heading, var(--foreground)); }
+.cal-find-row { display: flex; gap: 0.5rem; align-items: center; }
+.cal-find-input {
+  flex: 1 1 auto; min-width: 0; min-height: 2.75rem; padding: 0.5rem 0.95rem;
+  font: inherit; font-size: 1rem; color: var(--foreground); background: var(--background);
+  border: 1px solid var(--border); border-radius: var(--cal-radius, 999px);
+  -webkit-appearance: none; appearance: none;
+}
+.cal-find-input::placeholder { color: var(--muted); opacity: 1; }
+.cal-find-input:hover { border-color: var(--accent); }
+.cal-find-input::-webkit-search-cancel-button, .cal-find-input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
+.cal-find-clear { flex: 0 0 auto; }
+.cal-find-count { color: var(--muted); font-size: 0.92rem; margin: 0.45rem 0 0; }
+.cal-find-count:empty { margin: 0; }  /* kept in place, not hidden, so screen readers hear it when it fills */
+
 .cal-day { font-size: 1.02rem; margin: 1.4rem 0 0.5rem; padding-bottom: 0.3rem; border-bottom: 1px solid var(--border); }
 .cal-items { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.6rem; }
 .cal-item { display: grid; grid-template-columns: 8.5rem 1fr; gap: 0.9rem; padding: 0.75rem 0.85rem; background: var(--background); border: 1px solid var(--border); border-radius: var(--cal-radius, 12px); }
