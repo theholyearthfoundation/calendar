@@ -254,7 +254,7 @@ def fm_value(v) -> str:
 
 
 ORDER = ["uid", "title", "start", "end", "timezone", "where", "repeat", "except", "summary", "flyer", "flyer_alt",
-         "ticketing_url", "more_url", "tags", "status", "source", "source_read", "source_note", "updated", "sequence",
+         "ticketing_url", "more_url", "join_url", "join_source", "join_read", "open_to_public", "tags", "status", "source", "source_read", "source_note", "updated", "sequence",
          "sync", "sync_key", "keep"]
 
 
@@ -582,7 +582,8 @@ def main(argv) -> int:
                     fm[f] = old[1][f]
             if old[1].get("keep"):
                 fm["keep"] = old[1]["keep"]
-            for f in ("flyer", "flyer_alt", "sequence"):
+            # A public meeting's join link is put in by hand, never read from a feed; it stays with its file.
+            for f in ("flyer", "flyer_alt", "sequence", *calgen.JOIN_FIELDS):
                 if f in old[1] and f not in fm:
                     fm[f] = old[1][f]
             fm_same = dict(fm)

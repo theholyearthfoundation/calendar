@@ -30,6 +30,10 @@ The calendar was not built. Fix these event files:
 | `flyer_alt` | with a flyer | What the flyer shows, for a screen reader. |
 | `ticketing_url` | no | Where to register or give: a Zeffy campaign, for example. It reaches the page, the `.ics` description, `events.json`, `rss.xml` and the webhook. |
 | `more_url` | no | The community's own page for the event, or how to join it. |
+| `join_url` | no | A public meeting's own join link, exactly as its community publishes it. Only with the three fields below, and only by the rule under [The one exception](#the-one-exception-a-public-meetings-own-link). |
+| `join_source` | with a `join_url` | The community's own public page that publishes that exact link. |
+| `join_read` | with a `join_url` | The day the link was read on that page: `2026-12-24`. |
+| `open_to_public` | with a `join_url` | `true`: no membership, sign-up or payment stands before the meeting. |
 | `tags` | no | Short lowercase words to filter by: `[online, ceremony]`. |
 | `status` | no | `confirmed` (default), `tentative` or `cancelled`. A cancelled event stays listed, marked, so a calendar app that holds it learns it is off. |
 | `source` | yes | The public page this event was read from, or, for a calendar its keeper shares only by link, its name in words ("O-R-G's own published calendar"): never that calendar's address. |
@@ -43,7 +47,8 @@ The calendar was not built. Fix these event files:
 
 ## What no file may carry
 
-The build refuses, anywhere in an event (title, place, summary, links, text):
+The build refuses, anywhere in an event (title, place, summary, links, text, comments), with
+[one exception](#the-one-exception-a-public-meetings-own-link):
 
 - **a join link** (Zoom, Google Meet, Teams, Telegram, Signal and WhatsApp invitations),
 - **join details**: a passcode, a password, a meeting id,
@@ -52,6 +57,34 @@ The build refuses, anywhere in an event (title, place, summary, links, text):
 
 A calendar adds its own patterns in `calendar.toml` under `[privacy] forbid`. The same check runs again over every
 built file. Each event links to its community's own page for how to join.
+
+## The one exception: a public meeting's own link
+
+*Changed on December 24, 2026, on Christopher's word: "we can make these exceptions to what is in most cases a public
+meeting setting". Until that day no calendar carried any join link.*
+
+**Allowed:** the join link of a meeting that is open to the public, in the field `join_url` and nowhere else, when the
+same event also carries all three of these:
+
+- `join_source`: the address of the community's own **public** page that publishes that exact link,
+- `join_read`: the day it was read there,
+- `open_to_public: true`: no membership, sign-up or payment stands before the meeting.
+
+The link is a meeting's room at Zoom or Google Meet, copied whole. A passcode that is part of the link the community
+publishes travels inside the link and nowhere else. The page and the `.ics` show the link with its source beside it.
+
+**Still refused:**
+
+- a `join_url` with any of the three missing, or in a calendar whose `calendar.toml` does not say `join_links = true`
+  under `[privacy]`,
+- a join link, a passcode, a meeting id, an email address or a phone number in any other field, in the text or in a
+  comment,
+- a group chat's invitation, a registration page or a link made for one person,
+- a link known only from a private message, an email, a members' space, or a page that asks for a sign-up first.
+
+**Never:** Entheo Community's events, which are behind a donation, on any calendar that lists them; and any
+members-only, private or closed event. An event with a `ticketing_url` (register or give) carries no join link either.
+When the community takes the link off its page, the four fields come out of the event.
 
 ## The file's name and place
 

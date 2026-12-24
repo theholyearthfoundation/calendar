@@ -124,6 +124,12 @@
     e.tags.forEach(function (t) { meta.appendChild(el("span", { "class": "cal-tag" }, t)); });
     what.appendChild(meta);
     var acts = el("p", { "class": "cal-acts" });
+    if (e.join) {  // a public meeting's own link, and the page that publishes it
+      var j = el("a", { href: e.join, rel: "noopener" });
+      j.appendChild(el("strong", null, W.join));
+      acts.appendChild(j); acts.appendChild(document.createTextNode(" "));
+      acts.appendChild(el("a", { href: e.joinSource, rel: "noopener" }, e.joinFrom)); acts.appendChild(document.createTextNode(" "));
+    }
     if (e.google) { acts.appendChild(el("a", { href: e.google, rel: "noopener" }, W.google)); acts.appendChild(document.createTextNode(" ")); }
     acts.appendChild(el("a", { href: e.ics || "ics/" + e.uid + ".ics", download: "" }, W.add));
     if (e.ticket) { acts.appendChild(document.createTextNode(" ")); acts.appendChild(el("a", { href: e.ticket, rel: "noopener" }, W.tickets)); }

@@ -114,6 +114,140 @@ class Validation(unittest.TestCase):
         self.assertIn("is already used by", err)
 
 
+class APublicMeetingsOwnLink(unittest.TestCase):
+    '''The one exception (SCHEMA.md): in join_url, with its three fields, in a calendar that allows it. Nowhere else.'''
+
+    # Put together from pieces, so this file itself holds no link. The meeting and its passcode are made up.
+    ROOM = "https://" + "zoom" + ".us/j/" + "91234567890" + "?" + "pw" + "d=" + "MadeUp.1"
+    NAME = "events/2026/2026-12-23-test.md"
+
+    def good(self, **kw):
+        fm = {"join_url": self.ROOM, "join_source": "https://example.org/community", "join_read": "2026-12-24", "open_to_public": "true"}
+        fm.update(kw)
+        return event(**fm)
+
+    def errors(self, text, allowed=True):
+        with Calendar({self.NAME: text}) as d:
+            if allowed:
+                with open(os.path.join(d, "calendar.toml"), "a") as fh:
+                    fh.write("\n[privacy]\njoin_links = true\n")
+            try:
+                with contextlib.redirect_stdout(io.StringIO()) as buf:
+                    code = calgen.check(d, os.path.join(d, "dist"), dt.date(2026, 12, 17))
+            except SystemExit as e:
+                return str(e)
+            return buf.getvalue() if code else ""
+
+    def test_a_public_meeting_with_its_source_passes(self):
+        self.assertEqual(self.errors(self.good()), "")
+        self.assertEqual(self.errors(self.good(repeat="FREQ=DAILY", _body="Every day.\n")), "")
+        meet = "https://" + "meet.goo" + "gle.com/" + "abc-defg-hij"
+        self.assertEqual(self.errors(self.good(join_url=meet)), "")
+
+    def test_each_missing_or_wrong_piece_fails(self):
+        zoom = "https://" + "zoom" + ".us/"
+        cases = [
+            ("join_url needs join_source", self.good(join_source=None)),
+            ("join_url needs join_read", self.good(join_read=None)),
+            ("join_url needs open_to_public: true", self.good(open_to_public=None)),
+            ("join_url needs open_to_public: true", self.good(open_to_public="false")),
+            ("only for an event with a join_url", self.good(join_url=None)),
+            ("has not come yet", self.good(join_read="2999-01-01")),
+            ("ticketing_url", self.good(ticketing_url="https://example.org/give")),
+            ("members-only", self.good(tags="[online, members]")),
+            ("Entheo Community", self.good(title="Weekly Assembly with Entheo Community")),
+            ("Entheo Community", self.good(more_url="https://www.entheo.community/events")),
+            ("a join link", self.good(join_source=self.ROOM)),
+            ("a meeting's own room", self.good(join_url="https://example.org/room")),
+            ("a meeting's own room", self.good(join_url="https://" + "t" + ".me/+madeup")),
+            ("a meeting's own room", self.good(join_url=zoom + "meeting/register/madeup")),
+            ("a meeting's own room", self.good(join_url=self.ROOM + "&uname=Someone")),
+            ("a meeting's own room", self.good(join_url=self.ROOM.replace("https", "http"))),
+        ]
+        for why, text in cases:
+            err = self.errors(text)
+            self.assertIn(self.NAME, err, why)
+            self.assertIn(why, err)
+
+    def test_a_calendar_that_does_not_allow_it_refuses_it(self):
+        self.assertIn("publishes no join link", self.errors(self.good(), allowed=False))
+
+    def test_the_link_and_its_like_are_refused_everywhere_else(self):
+        at, code = chr(64), "Pass" + "code 1234"
+        for field in ("title", "where", "summary", "more_url", "source", "source_note", "_body"):
+            self.assertIn("a join link", self.errors(self.good(**{field: self.ROOM})), field)
+        for field in ("title", "where", "summary", "source_note", "_body"):
+            self.assertIn("join details", self.errors(self.good(**{field: code})), field)
+            self.assertIn("an email address", self.errors(self.good(**{field: "someone" + at + "example.org"})), field)
+            self.assertIn("a phone number", self.errors(self.good(**{field: "Call " + " ".join(["555", "0100", "200"])})), field)
+        self.assertIn("a join link", self.errors(self.good().replace("where: online", "where: online  # " + self.ROOM)))
+
+    def test_the_built_files_may_hold_only_the_checked_link(self):
+        with Calendar({self.NAME: self.good()}) as d:
+            with open(os.path.join(d, "calendar.toml"), "a") as fh:
+                fh.write("\n[privacy]\njoin_links = true\n")
+            ev = calgen.load_events(d, calgen.load_config(d))
+        self.assertNotIn("zoom", calgen.without_public_joins("<a href='" + self.ROOM + "'>", ev))
+        other = self.ROOM.replace("91234567890", "99999999999")
+        self.assertIn(other, calgen.without_public_joins(other, ev))
+        self.assertIn(self.ROOM + "2", calgen.without_public_joins(self.ROOM + "2", ev))  # a longer link is another link
+
+    def test_where_it_is_shown(self):
+        with Calendar({self.NAME: self.good()}) as d:
+            with open(os.path.join(d, "calendar.toml"), "a") as fh:
+                fh.write("\n[privacy]\njoin_links = true\n")
+            out = os.path.join(d, "dist")
+            with contextlib.redirect_stdout(io.StringIO()):
+                calgen.build(d, out, dt.date(2026, 12, 17))
+
+            def read(*p):
+                with open(os.path.join(out, *p), encoding="utf-8", newline="") as fh:
+                    return fh.read()
+
+            page, index, feed = read("e", "test-event", "index.html"), read("index.html"), json.loads(read("feeds", "events.json"))
+            vevent = [c for c in calgen.read_ics(read("ics", "test-event.ics"))[0]["children"] if c["name"] == "VEVENT"][0]
+        for html_text in (page, index):
+            self.assertIn('href="' + self.ROOM + '"', html_text)
+            self.assertIn('href="https://example.org/community"', html_text)
+        self.assertIn("read 24 December 2026", page)
+        self.assertEqual(calgen.prop(vevent, "URL")[1], self.ROOM)
+        self.assertEqual(calgen.prop(vevent, "CONFERENCE")[1], self.ROOM)
+        self.assertIn("https://example.org/community", calgen.ics_unescape(calgen.prop(vevent, "DESCRIPTION")[1]))
+        self.assertEqual(calgen.prop(vevent, "DTSTAMP")[1], "20261224T000000Z")
+        self.assertEqual([feed["events"][0][k] for k in ("join_url", "join_source", "join_read")],
+                         [self.ROOM, "https://example.org/community", "2026-12-24"])
+
+    def test_a_cancelled_meeting_shows_no_link(self):
+        with Calendar({self.NAME: self.good(status="cancelled")}) as d:
+            with open(os.path.join(d, "calendar.toml"), "a") as fh:
+                fh.write("\n[privacy]\njoin_links = true\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                calgen.build(d, os.path.join(d, "dist"), dt.date(2026, 12, 17))
+            with open(os.path.join(d, "dist", "calendar.ics")) as fh:
+                self.assertNotIn("zoom", fh.read())
+
+    def test_the_sync_keeps_the_link_with_its_file(self):
+        sync = load_sync()
+        sync.fetch = lambda url: FEED if url.endswith(".ics") else '<a href="https://example.org/circle.ics">iCal</a>'
+        with Calendar({"sync.toml": '[[source]]\nname = "pub"\npage = "https://example.org/meetings/"\ncalendar = "Test Circle"\n'
+                                    'uid_prefix = "t"\nwhere = "online"\nsummary = "A gathering."\n'}) as d:
+            def run():
+                with contextlib.redirect_stdout(io.StringIO()) as buf:
+                    self.assertEqual(sync.main(["--root", d, "--write", "--today", "2026-12-17"]), 0)
+                return buf.getvalue()
+
+            run()
+            p = os.path.join(d, "events", "2026", "2026-12-24-circle-s-winter-salon.md")
+            with open(p, encoding="utf-8") as fh:
+                fm, body = calgen.parse_front_matter(fh.read(), p)
+            fm.update({"join_url": self.ROOM, "join_source": "https://example.org/meetings/", "join_read": "2026-12-24", "open_to_public": True})
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(sync.render_file(fm, body))
+            self.assertIn("0 file(s) written", run())
+            with open(p, encoding="utf-8") as fh:
+                self.assertIn(self.ROOM, fh.read())
+
+
 class Rules(unittest.TestCase):
     def starts(self, start, rule, until=dt.date(2027, 6, 1), excepts=()):
         r = calgen.parse_rrule(rule, "t")

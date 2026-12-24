@@ -31,6 +31,9 @@ so calendar apps that already hold it update it. An event that ends for good mov
 ## What this calendar never holds
 
 A meeting link, a passcode, a phone number, an email address, a private home's address. The build refuses them.
+One exception, since December 24, 2026: the own link of a meeting open to the public, as its community publishes it on
+a public page, with that page and the day it was read ([`SCHEMA.md`](SCHEMA.md#the-one-exception-a-public-meetings-own-link)).
+No event here carries one.
 Each event links to its community's own page for how to join.
 
 ## Suggest a change
