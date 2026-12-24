@@ -21,7 +21,8 @@ never renamed or removed within 1.x.
 - Each `VEVENT`: `UID` (`<uid>.<org>.github.io`, stable), `DTSTAMP` and `LAST-MODIFIED` (the file's `updated` or
   `source_read`), `DTSTART`/`DTEND` with `TZID` (or `VALUE=DATE`), `RRULE` (`UNTIL` in UTC) and `EXDATE`, `SUMMARY`,
   `DESCRIPTION` (the summary, the text, the registration and "more" links, and the event's page), `LOCATION`, `URL`,
-  `CATEGORIES` (the tags), `STATUS`, `SEQUENCE`.
+  `CATEGORIES` (the tags), `STATUS`, `SEQUENCE`. A public meeting with a `join_url` ([`SCHEMA.md`](SCHEMA.md)) has that
+  link as its `URL` and as `CONFERENCE` (RFC 7986), and in its description with the page that publishes it.
 - Lines end CRLF and are folded at 75 octets, never inside a character; text is escaped. `check` reads every file back
   and refuses one that breaks these rules, then compares it event by event with `events.json`.
 
@@ -51,6 +52,7 @@ never renamed or removed within 1.x.
       "flyer": null,             "flyer_alt": null,
       "ticketing_url": "https://www.zeffy.com/…",
       "more_url": "https://…",
+      "join_url": null,          "join_source": null,   "join_read": null,
       "source": "https://…",     "source_read": "2026-12-17",
       "updated": "2026-12-17",   "sequence": 0,
       "next": [ { "start": "2026-12-20T15:30:00Z", "end": "2026-12-20T17:00:00Z" } ]
@@ -63,6 +65,8 @@ never renamed or removed within 1.x.
   day of the build. Events are ordered by their next occurrence; an event with none left is last.
 - `repeat` is the RFC 5545 rule as `calendar.ics` carries it, or `null`.
 - `flyer` is an absolute address on this site, or `null`.
+- `join_url` is a public meeting's own join link, or `null` (added on December 24, 2026). It comes with `join_source`,
+  the community's public page that publishes it, and `join_read`, the day it was read there. Show the three together.
 - `source` is the public page an event was read from, or, for a calendar shared only by link, its name in words.
 
 ## The webhook's payload

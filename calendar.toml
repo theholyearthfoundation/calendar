@@ -23,7 +23,9 @@ past_days = 7
 future_days = 400
 
 [privacy]
-# Patterns (regular expressions) no event may carry, on top of the template's own: join links, passcodes,
+# No event here may carry a join link. A public meeting's own link needs join_links = true (SCHEMA.md, "The one exception").
+join_links = false
+# Patterns (regular expressions) no event may carry, on top of the template's own: join links anywhere else, passcodes,
 # email addresses and phone numbers are always refused.
 forbid = []
 

@@ -134,6 +134,9 @@ def occ_item(o: dict, ev, base: str, cfg: dict, words: dict) -> str:
     tags = "".join(f'<span class="cal-tag">{ESC(t)}</span>' for t in ev.tags)
     acts = [f'<a href="{ESC(google_template_link(ev, cfg))}" rel="noopener">{ESC(words["google"])}</a>',
             f'<a href="{base}ics/{ESC(ev.uid)}.ics" download>{ESC(words["add"])}</a>']
+    if ev.join:
+        acts[:0] = [f'<a href="{ESC(ev.join)}" rel="noopener"><strong>{ESC(words["join"])}</strong></a>',
+                    f'<a href="{ESC(ev.data["join_source"])}" rel="noopener">{ESC(join_from(ev, words))}</a>']
     if ev.data.get("ticketing_url"):
         acts.append(f'<a href="{ESC(ev.data["ticketing_url"])}" rel="noopener">{ESC(words["tickets"])}</a>')
     return (f'<li class="cal-item" data-uid="{ESC(ev.uid)}" data-tags="{ESC(" ".join(ev.tags))}">'
@@ -143,6 +146,11 @@ def occ_item(o: dict, ev, base: str, cfg: dict, words: dict) -> str:
             f'<p class="cal-meta">{tags}</p><p class="cal-acts">{" ".join(acts)}</p></div></li>')
 
 
+def join_from(ev, words: dict) -> str:
+    """The words beside Join that lead to the page the link was read from."""
+    return f"{words['join_from']} {urllib.parse.urlsplit(ev.data['join_source']).netloc.removeprefix('www.')}"
+
+
 def words_of(cfg: dict) -> dict:
     w = {
         "online": "Online", "all_day": "All day", "add": "Apple, Outlook or any app (.ics)", "tickets": "Register or give",
@@ -150,6 +158,7 @@ def words_of(cfg: dict) -> dict:
         "all": "All", "back": "All events", "whats_on": "What's on", "show_more": "Show two more weeks",
         "google": "Add to Google Calendar", "nothing": "Nothing in these days.", "neighbours": "Neighbouring calendars",
         "find": "Find a gathering", "find_hint": "Title, place or tag", "clear": "Clear",
+        "join": "Join", "join_from": "Link from",
     }
     w.update(cfg["words"])
     return w
@@ -186,11 +195,12 @@ def write_site(root: str, out: str, cfg: dict, events: list, doc: dict, occ: lis
     data = {
         "events": [{"uid": e.uid, "title": e.title, "tz": e.tzid, "allDay": e.all_day, "where": words["online"] if e.online else e.where,
                     "summary": e.summary, "tags": e.tags, "status": e.status, "ticket": e.data.get("ticketing_url"),
+                    **({"join": e.join, "joinSource": e.data["join_source"], "joinFrom": join_from(e, words)} if e.join else {}),
                     "google": google_template_link(e, cfg)} for e in events],
         "occ": [{"u": o["u"], "s": o["s"], "e": o["e"], **({"d": o["d"]} if "d" in o else {})} for o in occ],
         "prefix": cfg["storage_prefix"],
         "zone": tz0,
-        "words": {k: words[k] for k in ("online", "all_day", "add", "google", "tickets", "nothing", "show_more")},
+        "words": {k: words[k] for k in ("online", "all_day", "add", "google", "tickets", "nothing", "show_more", "join")},
         "built": int(now.timestamp() * 1000),
     }
     data_json = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
@@ -368,6 +378,12 @@ def write_event_page(root, out, cfg, ev, doc, theme_head, header, footer, words,
         flyer = f'<figure class="cal-flyer"><img src="{base}{ESC(ev.data["flyer"])}" alt="{ESC(ev.data["flyer_alt"])}" loading="lazy"></figure>'
     acts = [f'<li><a class="cal-btn cal-btn-main" href="{ESC(google_template_link(ev, cfg))}" rel="noopener">{ESC(words["google"])}</a></li>',
             f'<li><a class="cal-btn" href="{base}ics/{ESC(ev.uid)}.ics" download>{ESC(words["add"])}</a></li>']
+    join = ""
+    if ev.join:
+        at = urllib.parse.urlsplit(ev.data["join_source"])
+        src_name = (at.netloc + at.path).removeprefix("www.").rstrip("/")
+        join = (f'<dt>{ESC(words["join"])}</dt><dd><p><a class="cal-btn cal-btn-main" href="{ESC(ev.join)}" rel="noopener">{ESC(words["join"])}</a></p>'
+                f'<p class="cal-note">{ESC(calgen.join_credit(ev))}: <a href="{ESC(ev.data["join_source"])}">{ESC(src_name)}</a>.</p></dd>')
     if ev.data.get("ticketing_url"):
         acts.append(f'<li><a class="cal-btn" href="{ESC(ev.data["ticketing_url"])}" rel="noopener">{ESC(words["tickets"])}</a></li>')
     if ev.data.get("more_url"):
@@ -397,6 +413,7 @@ def write_event_page(root, out, cfg, ev, doc, theme_head, header, footer, words,
 <dl class="cal-facts">
 <dt>When</dt><dd>{('<p class="cal-rule">' + ESC(rule) + '</p>') if rule else ''}<ul class="cal-next">{''.join(nexts) or '<li>' + ESC(words['nothing']) + '</li>'}</ul><p class="cal-zone-note" data-zone-note>Times in {ESC(calgen.city(ev.tzid))} time ({ESC(ev.tzid)}).</p></dd>
 <dt>Where</dt><dd>{where}</dd>
+{join}
 {('<dt>Tags</dt><dd>' + ''.join(f'<span class="cal-tag">{ESC(t)}</span>' for t in ev.tags) + '</dd>') if ev.tags else ''}
 </dl>
 <ul class="cal-event-acts">{''.join(acts)}</ul>

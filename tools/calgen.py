@@ -60,6 +60,10 @@ SCHEMA: dict[str, tuple[str, bool, str]] = {
     "flyer_alt": ("str", False, "what the flyer shows, for a screen reader (needed with a flyer)"),
     "ticketing_url": ("url", False, "where to register or give (a Zeffy campaign, for example)"),
     "more_url": ("url", False, "the community's own page for this event, or how to join it"),
+    "join_url": ("join", False, "a public meeting's own join link, exactly as its community publishes it on a public page"),
+    "join_source": ("url", False, "the community's own public page that publishes that exact link (needed with join_url)"),
+    "join_read": ("date", False, "the day the link was read on that page (needed with join_url)"),
+    "open_to_public": ("bool", False, "true: no membership, sign-up or payment stands before the meeting (needed with join_url)"),
     "tags": ("tags", False, "short lowercase words to filter by"),
     "status": ("status", False, "confirmed (default), tentative or cancelled"),
     "source": ("source", True, "the public page this event was read from, or, for a calendar shared only by link, its name in words"),
@@ -84,6 +88,17 @@ DEFAULT_FORBID = [
     (r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+", "an email address"),
     (r"(?<![\w-])\+?\(?\d{1,4}\)?(?:[\s.-]?\d){7,}(?![\w-])", "a phone number"),
 ]
+
+# The one exception (Dec 24, 2026; SCHEMA.md, "The one exception"): a public meeting's own link, in
+# join_url and nowhere else, with the three fields that say where it is published, when it was read, and that the
+# meeting is open to the public. Only in a calendar whose calendar.toml says [privacy] join_links = true.
+JOIN_FIELDS = ("join_url", "join_source", "join_read", "open_to_public")
+# A meeting's room at a video service: never a group chat's invitation, a registration page or a personal link.
+JOIN_ROOM = re.compile(r"^https://(?:(?:[a-z0-9-]+\.)?zoom\.us/j/\d{9,11}(?:\?pwd=[A-Za-z0-9._-]+)?"
+                       r"|meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3})$")
+# Events behind a donation or a membership never carry one, whoever lists them.
+NEVER_JOIN_HOME = re.compile(r"(?i)entheo\.?community")
+NEVER_JOIN_TAGS = {"members", "members-only", "member", "private", "closed"}
 
 
 # ─────────────────────────────────────────────────────────────────────────── front matter (a YAML subset) ──
@@ -423,6 +438,10 @@ class Event:
         self.status: str = data.get("status", "confirmed")
         self.updated: dt.date = data.get("_updated") or data["_source_read"]
         self.sequence: int = data.get("sequence", 0)
+        # The public meeting's own link, checked by _check_join; a cancelled meeting shows none.
+        self.join: str | None = data.get("join_url") if self.status != "cancelled" else None
+        if self.join:
+            self.updated = max(self.updated, data["_join_read"])
 
     @property
     def duration(self) -> dt.timedelta:
@@ -460,6 +479,34 @@ def _check_text(cfg, where, field, value):
                                     "Link to the community's own page in more_url instead.")
 
 
+def _check_join(data: dict, rel: str, cfg: dict):
+    """The one exception, kept as narrow as it was given: every condition, or no link."""
+    have = [k for k in JOIN_FIELDS if k in data]
+    if not have:
+        return
+    if "join_url" not in data:
+        raise EventError(rel, f"{have[0]} is only for an event with a join_url")
+    if not cfg["join_links"]:
+        raise EventError(rel, "join_url: this calendar publishes no join link (calendar.toml, [privacy] join_links)")
+    for k in ("join_source", "join_read"):
+        if not data.get(k):
+            raise EventError(rel, f"join_url needs {k} ({SCHEMA[k][2]})")
+    if data.get("open_to_public") is not True:
+        raise EventError(rel, f"join_url needs open_to_public: true ({SCHEMA['open_to_public'][2]})")
+    for pat, what in cfg["_forbid"][len(DEFAULT_FORBID):]:
+        if pat.search(data["join_url"]):
+            raise EventError(rel, f"join_url carries {what}")
+    if data["_join_read"] > dt.date.today() + dt.timedelta(days=1):
+        raise EventError(rel, "join_read is a day that has not come yet")
+    if data.get("ticketing_url"):
+        raise EventError(rel, "join_url: an event with a ticketing_url (register or give) never carries a join link")
+    if NEVER_JOIN_TAGS & set(data.get("tags", [])):
+        raise EventError(rel, "join_url: a members-only, private or closed event never carries a join link")
+    if any(NEVER_JOIN_HOME.search(re.sub(r"[\s-]", "", str(data.get(k, "")))) for k in
+           ("uid", "title", "summary", "more_url", "source", "source_note", "join_source")):
+        raise EventError(rel, "join_url: Entheo Community's events are behind a donation and never carry a join link")
+
+
 def validate(path: str, rel: str, cfg: dict, root: str) -> Event:
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
@@ -482,12 +529,16 @@ def validate(path: str, rel: str, cfg: dict, root: str) -> Event:
                 raise EventError(rel, f"{k} must be one line")
             if len(v) > (400 if k == "summary" else 200):
                 raise EventError(rel, f"{k} is too long ({len(v)} characters)")
-            if k in ("title", "where", "summary", "flyer_alt"):
+            if k in ("title", "where", "summary", "flyer_alt", "source_note"):
                 _check_text(cfg, rel, k, v)
         elif kind == "url":
             if not isinstance(v, str) or not re.match(r"^https?://[^\s/$.?#][^\s]*$", v):
                 raise EventError(rel, f"{k} must be a web address starting https://")
             _check_text(cfg, rel, k, v)
+        elif kind == "join":
+            if not isinstance(v, str) or not JOIN_ROOM.match(v):
+                raise EventError(rel, "join_url must be a meeting's own room, https://…, as its community publishes it: "
+                                      "no group chat, registration page, personal link or added words")
         elif kind == "source":
             if not isinstance(v, str) or not v.strip():
                 raise EventError(rel, "source is required")
@@ -527,6 +578,13 @@ def validate(path: str, rel: str, cfg: dict, root: str) -> Event:
                 raise EventError(rel, f"{k}: {v} does not exist")
             if not re.search(r"\.(jpe?g|png|webp|gif|svg|avif)$", str(v), re.I):
                 raise EventError(rel, f"{k} must be an image (.jpg, .png, .webp, .gif, .svg or .avif)")
+    _check_join(data, rel, cfg)
+    # Everything else above the text, comments included: join_url's own value is the only thing taken out first.
+    head = text.replace("\r\n", "\n")[4:].split("\n---", 1)[0]
+    if data.get("join_url"):
+        head = re.sub(r"(?m)^(join_url:\s*[\"']?)" + re.escape(data["join_url"]), r"\1", head)
+    # (Not the phone pattern: a date, a sync_key and the like are runs of digits too. Each field was read for it above.)
+    _check_text({"_forbid": [f for f in cfg["_forbid"] if f[1] != "a phone number"]}, rel, "the front matter", head)
     if data.get("flyer") and not data.get("flyer_alt"):
         raise EventError(rel, "flyer_alt is required with a flyer: say what the flyer shows")
     start = parse_when(data["start"], rel, "start")
@@ -636,6 +694,7 @@ def load_config(root: str) -> dict:
             raise SystemExit("calendar.toml: each [[neighbours]] needs a name and an https:// url")
     forbid = list(DEFAULT_FORBID) + [(p, "a word this calendar never publishes") for p in raw.get("privacy", {}).get("forbid", [])]
     c["_forbid"] = [(re.compile(p), what) for p, what in forbid]
+    c["join_links"] = raw.get("privacy", {}).get("join_links", False) is True
     c["_raw"] = raw
     return c
 
@@ -771,6 +830,8 @@ def plain_body(md: str) -> str:
 
 def event_description(ev: Event, cfg: dict) -> str:
     parts = [ev.summary.strip()]
+    if ev.join:
+        parts.append(f"{cfg['words'].get('join', 'Join')}: {ev.join}\n{join_credit(ev)}: {ev.data['join_source']}")
     b = plain_body(ev.body)
     if b:
         parts.append(b)
@@ -780,6 +841,12 @@ def event_description(ev: Event, cfg: dict) -> str:
         parts.append(f"{cfg['words'].get('more', 'More, and how to join')}: {ev.data['more_url']}")
     parts.append(f"{cfg['name']}: {event_url(ev, cfg)}")
     return "\n\n".join(parts)
+
+
+def join_credit(ev: Event) -> str:
+    """Whose page the link is from, and when it was read there: said beside every join link."""
+    d = ev.data["_join_read"]
+    return f"The link as {urllib.parse.urlsplit(ev.data['join_source']).netloc.removeprefix('www.')} publishes it, read {d.day} {d:%B %Y}"
 
 
 def event_url(ev: Event, cfg: dict) -> str:
@@ -803,7 +870,9 @@ def vevent(ev: Event, cfg: dict) -> list[str]:
     L.append("SUMMARY:" + ics_escape(ev.title))
     L.append("DESCRIPTION:" + ics_escape(event_description(ev, cfg)))
     L.append("LOCATION:" + ics_escape(cfg["words"].get("online", "Online") if ev.online else ev.where))
-    L.append("URL:" + event_url(ev, cfg))
+    L.append("URL:" + (ev.join or event_url(ev, cfg)))
+    if ev.join:  # RFC 7986: the calendar apps that know it show a Join button
+        L.append(f"CONFERENCE;VALUE=URI;FEATURE=AUDIO,VIDEO;LABEL=Join:{ev.join}")
     if ev.tags:
         L.append("CATEGORIES:" + ",".join(ics_escape(t) for t in ev.tags))
     L.append("STATUS:" + ev.status.upper())
@@ -1024,6 +1093,9 @@ def feed_event(ev: Event, cfg: dict, frm: dt.datetime, to: dt.datetime, nxt: int
         "flyer_alt": ev.data.get("flyer_alt"),
         "ticketing_url": ev.data.get("ticketing_url"),
         "more_url": ev.data.get("more_url"),
+        "join_url": ev.join,
+        "join_source": ev.data["join_source"] if ev.join else None,
+        "join_read": ev.data["_join_read"].isoformat() if ev.join else None,
         "source": ev.data["source"],
         "source_read": ev.data["_source_read"].isoformat(),
         "updated": ev.updated.isoformat(),
@@ -1118,6 +1190,15 @@ def build(root: str, out: str, today: dt.date | None = None, quiet: bool = False
     return {"cfg": cfg, "events": events, "doc": doc, "occ": occ}
 
 
+def without_public_joins(text: str, events: list[Event]) -> str:
+    """The built text with each checked join_url taken out, whole, in the ways a page writes it. Any other link, and
+    any passcode outside its link, is still there for the privacy rules to find."""
+    for link in sorted({e.join for e in events if e.join}, key=len, reverse=True):
+        for form in {link, html.escape(link), urllib.parse.quote_plus(link)}:
+            text = re.sub(re.escape(form) + r"(?![A-Za-z0-9_-])", " ", text)
+    return text
+
+
 def check(root: str, out: str, today: dt.date | None = None) -> int:
     res = build(root, out, today, quiet=True)
     cfg, events, doc = res["cfg"], res["events"], res["doc"]
@@ -1152,7 +1233,8 @@ def check(root: str, out: str, today: dt.date | None = None) -> int:
             ("TZID", sp.get("TZID"), None if d["all_day"] else d["timezone"]),
             ("RRULE", (prop(c, "RRULE") or ({}, None))[1], d["repeat"]),
             ("STATUS", prop(c, "STATUS")[1].lower(), d["status"]),
-            ("URL", prop(c, "URL")[1], d["url"]),
+            ("URL", prop(c, "URL")[1], d["join_url"] or d["url"]),
+            ("CONFERENCE", (prop(c, "CONFERENCE") or ({}, None))[1], d["join_url"]),
             ("CATEGORIES", ",".join(ics_unescape(x) for x in re.split(r"(?<!\\),", (prop(c, "CATEGORIES") or ({}, ""))[1]) if x),
              ",".join(d["tags"])),
         ]
@@ -1171,6 +1253,11 @@ def check(root: str, out: str, today: dt.date | None = None) -> int:
             p = os.path.join(dirpath, f)
             with open(p, encoding="utf-8") as fh:
                 text = fh.read()
+            # An event's own page and file may hold only its own link; the whole calendar's, every checked one.
+            own = [e for e in events if os.path.relpath(p, out) in (os.path.join("e", e.uid, "index.html"), os.path.join("ics", e.uid + ".ics"))]
+            if f.endswith(".ics"):
+                text = re.sub(r"\r?\n[ \t]", "", text)
+            text = without_public_joins(text, own or events)
             text = re.sub(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?Z?)?|\d{8}(T\d{6}Z?)?|\b\d{12,13}\b", " ", text)
             for pat, what in cfg["_forbid"]:
                 for m in pat.finditer(text):
@@ -1180,8 +1267,11 @@ def check(root: str, out: str, today: dt.date | None = None) -> int:
         for p in probs:
             print("  " + p)
         return 1
+    joins = sum(1 for e in events if e.join)
     print(f"check: {len(events)} events; {len(files)} .ics files valid; every event in calendar.ics matches "
-          f"feeds/events.json ({seen} of {len(doc['events'])}); no join link, passcode, address or phone number in {out}")
+          f"feeds/events.json ({seen} of {len(doc['events'])}); no "
+          + (f"join link but the {joins} public meetings' own, each with its source, and no " if joins else "join link, ")
+          + f"passcode, address or phone number in {out}")
     return 0
 
 
@@ -1195,7 +1285,7 @@ def payload(old_path: str, new_path: str) -> int:
     old, new = load(old_path), load(new_path)
     sig = lambda d: hashlib.sha256(json.dumps({k: d.get(k) for k in (
         "title", "summary", "start", "end", "timezone", "repeat", "except", "where", "status", "ticketing_url",
-        "more_url", "flyer", "tags", "sequence", "body_markdown")}, sort_keys=True).encode()).hexdigest()
+        "more_url", "flyer", "tags", "sequence", "body_markdown") + (("join_url",) if d.get("join_url") else ())}, sort_keys=True).encode()).hexdigest()
     o = {d["uid"]: sig(d) for d in old.get("events", [])}
     n = {d["uid"]: d for d in new.get("events", [])}
     added = sorted(u for u in n if u not in o)
