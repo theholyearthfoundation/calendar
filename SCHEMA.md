@@ -84,7 +84,15 @@ publishes travels inside the link and nowhere else. The page and the `.ics` show
 
 **Never:** Entheo Community's events, which are behind a donation, on any calendar that lists them; and any
 members-only, private or closed event. An event with a `ticketing_url` (register or give) carries no join link either.
-When the community takes the link off its page, the four fields come out of the event.
+When the community takes the link off its page, the four fields come out of the event. An event whose own title,
+summary or text calls it a closed, private or members-only meeting is refused a link too.
+
+## Closed and private events
+
+A closed meeting that its community publishes itself may be listed here as the community writes it, with no way in.
+Anything more, and any event the community does not publish, stays out of this repository. A home that needs to keep such
+events has a private lane: [`PRIVATE-LANE.md`](PRIVATE-LANE.md). The build refuses a private lane's file here, in a draft
+or a retired event too.
 
 ## The file's name and place
 
