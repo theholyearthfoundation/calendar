@@ -81,3 +81,65 @@
 .cal-kit-top .cal-brand { flex: none; }
 /* On a phone the brand takes its own row, so nothing is pushed off the screen. */
 @media (max-width: 40rem) { .cal-kit-top .cal-top-in { flex-wrap: wrap; } }
+
+/* ------------------------------------------------------------------------------------------------------------------
+   The calendar's own look: the vine as the list's spine (Dec 28, 2026). The two strands of the home's own vine, sky and
+   gold, run down the list and a leaf opens at each day. The ground is the home's canopy (dark) and morning mist
+   (light), with its three soft lights; the fireflies are there in the dark only. The colours are the arrival kit's
+   (/arrival/org.css); the values after the commas are for a day it does not load. The name is set in the home's own
+   PapyrusStd, from this address; the foot of the page, which is the kit's, credits it. Drawn new: vine-sky.svg,
+   vine-gold.svg, leaf.svg. */
+@font-face { font-family: "PapyrusStd"; src: url("/fonts/PapyrusStd.woff") format("woff"); font-display: swap; }
+:root { --cal-h1-weight: 400; }
+html body.cal-body { background:
+    radial-gradient(900px 560px at 88% -14%, color-mix(in srgb, var(--gold, #e9b949) 17%, transparent), transparent 64%),
+    radial-gradient(820px 600px at -14% 18%, color-mix(in srgb, var(--sky, #8ed1f2) 12%, transparent), transparent 62%),
+    radial-gradient(900px 520px at 50% 118%, color-mix(in srgb, var(--leaf, #86c98f) 13%, transparent), transparent 62%),
+    var(--background); background-attachment: fixed; }
+.cal-body .cal h1, .cal-body .cal h2, .cal-body .cal-brand span { font-family: "PapyrusStd", "Literata", "Iowan Old Style", Georgia, serif; font-weight: 400; letter-spacing: 0.01em; }
+.cal-body .cal h1 { font-size: clamp(2.3rem, 6.6vw, 3.9rem); margin-top: 1rem; }  /* its capitals stand taller than its line */
+.cal-body .cal h2 { font-size: 1.7rem; }
+.cal-body .cal-kicker { color: var(--sky, var(--muted)); }
+/* The home's braid, as the rule under the welcome. */
+.cal-body .cal-intro { padding-bottom: 2rem; }
+.cal-body .cal-intro::after { content: ""; display: block; width: min(24rem, 100%); height: 8px; margin-top: 1.6rem; background: var(--thef-braid) left center repeat-x; }
+
+/* The board: the vine down its left side, the words beside it. */
+.cal-body .cal-board { position: relative; padding-left: 5.75rem; border-radius: 18px; overflow: hidden; background: color-mix(in srgb, var(--surface) 90%, transparent); min-height: 21rem; }
+.cal-body .cal-board::before, .cal-body .cal-board::after { content: ""; position: absolute; top: 0; bottom: 0; left: 1rem; width: 56px; pointer-events: none; }
+.cal-body .cal-board::before { background: var(--sky, #8ed1f2); -webkit-mask: url("vine-sky.svg") 0 0 / 56px 168px repeat-y; mask: url("vine-sky.svg") 0 0 / 56px 168px repeat-y; }
+.cal-body .cal-board::after { background: var(--gold, #e9b949); -webkit-mask: url("vine-gold.svg") 0 0 / 56px 168px repeat-y; mask: url("vine-gold.svg") 0 0 / 56px 168px repeat-y; }
+.cal-body .cal-subscribe { border-radius: 18px; background: color-mix(in srgb, var(--surface) 90%, transparent); }
+.cal-body .cal-day { position: relative; font-size: 1.2rem; font-weight: 600; border-bottom: 0; padding-bottom: 0; margin-top: 1.7rem; }
+.cal-body .cal-day::before { content: ""; position: absolute; left: -2.55rem; top: -0.05rem; width: 2.25rem; height: 1.5rem; background: var(--leaf, #86c98f);
+  -webkit-mask: url("leaf.svg") center / contain no-repeat; mask: url("leaf.svg") center / contain no-repeat; }
+.cal-body .cal-item { border-radius: 4px 16px 16px 16px; padding: 0.9rem 1.1rem; }
+.cal-body .cal-item .cal-time { color: var(--gold, var(--accent)); }
+.cal-body .cal-title { font-size: 1.12rem; }
+.cal-body .cal-empty { font-size: 1.15rem; color: var(--foreground); max-width: 34rem; }
+.cal-body .cal-tag { border-radius: 0 8px 0 8px; }
+.cal-body .cal-facts { border-radius: 4px 18px 18px 18px; }
+
+/* The fireflies: seven, in the dark look only, behind everything. They hold still unless this home's motion choice and
+   the device both allow movement; then they brighten and dim, slowly. */
+:root[data-theme="dark"] .cal-body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: 0.6;
+  --f: var(--firefly, #e2f0a8); background:
+    radial-gradient(circle at 6% 34%, var(--f) 0 1.5px, transparent 5px), radial-gradient(circle at 95% 22%, var(--f) 0 1.8px, transparent 6px),
+    radial-gradient(circle at 91% 61%, var(--f) 0 1.4px, transparent 5px), radial-gradient(circle at 3% 72%, var(--f) 0 1.8px, transparent 6px),
+    radial-gradient(circle at 97% 88%, var(--f) 0 1.5px, transparent 5px), radial-gradient(circle at 8% 92%, var(--f) 0 1.3px, transparent 5px),
+    radial-gradient(circle at 78% 14%, var(--f) 0 1.4px, transparent 5px); }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-theme="dark"]:not([data-motion="still"]):not([data-reading="on"]) .cal-body::before { animation: cal-fireflies 9s ease-in-out infinite alternate; }
+}
+@keyframes cal-fireflies { from { opacity: 0.2; } to { opacity: 0.85; } }
+:root[data-contrast="more"] .cal-body::before { display: none; }
+
+@media (max-width: 40rem) {
+  .cal-body .cal-board { padding-left: 3.6rem; }
+  .cal-body .cal-board::before, .cal-body .cal-board::after { left: 0.1rem; }
+  .cal-body .cal-day::before { left: -1.85rem; width: 1.6rem; }
+}
+@media print { .cal-body .cal-board { padding-left: 1rem; } .cal-body .cal-board::before, .cal-body .cal-board::after { display: none; } }
+/* Morning mist's own values, as /arrival/org.css has them: the stamped light tones above outrank the kit's, and their
+   amber was a little too pale for small words. */
+:root[data-theme="light"] { --background: #edf5f1; --foreground: #12312a; --heading: #12312a; --muted: #46665a; --surface: #ffffff; --surface-muted: #e2eee8; --border: #c8dbd1; --accent: #8f600a; --accent-strong: #744d06; --on-accent: #ffffff; }
