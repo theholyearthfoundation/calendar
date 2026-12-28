@@ -13,6 +13,12 @@ Standard library only (Python 3.11 or newer). Run it with -I:
       Print one event's next occurrences, in its own zone and in UTC.
   python3 -I tools/calgen.py payload OLD.json NEW.json
       Print the webhook's payload when the set of events changed; exit 3 when nothing changed.
+  python3 -I tools/calgen.py guard --public PATH [--root .]
+      Run in a private lane (PRIVATE-LANE.md): fail when anything private to it is found in the public calendar at
+      PATH, in its files or in its history.
+
+In a private lane (calendar.toml, [privacy] lane = "private") build and check write no page and no public feed: only
+the .ics files and a plain list, into for-members/.
 
 A bad event file stops the build with its name and the reason. The schema is SCHEMA.md; the feed is FEEDS.md.
 """
@@ -24,6 +30,7 @@ import html
 import json
 import os
 import re
+import subprocess
 import sys
 import tomllib
 import urllib.parse
@@ -76,6 +83,19 @@ SCHEMA: dict[str, tuple[str, bool, str]] = {
     "keep": ("list", False, "fields the sync leaves as they are here"),
     "example": ("bool", False, "true for the template's example events"),
 }
+# The private lane's own words (PRIVATE-LANE.md). A public calendar refuses every one of them.
+PRIVATE_SCHEMA: dict[str, tuple[str, bool, str]] = {
+    "visibility": ("lane", True, "private: this file never goes into a public repository"),
+    "who": ("str", True, "who the event is for, in the community's own words"),
+    "public_uid": ("uid", False, "the uid of the same event on the home's public calendar, where the community publishes it"),
+    "member_join_url": ("join", False, "the way in for the event's own people, given by the community for this purpose"),
+    "member_join_given_by": ("str", False, "who gave it for this purpose, by role and never by name (needed with member_join_url)"),
+    "member_join_given_on": ("date", False, "the day it was given (needed with member_join_url)"),
+}
+PRIVATE_UID = "private-"
+# What marks a file as private wherever it is copied: its own words at the start of a line, or its uid.
+PRIVATE_MARKS = re.compile(r"(?mi)^[ \t]*[\"']?(?:visibility[\"']?[ \t]*[:=][ \t]*[\"']?private\b|member_join_[a-z_]+[\"']?[ \t]*[:=]"
+                           r"|lane[ \t]*=[ \t]*[\"']private)|\buid[\"']?[ \t]*[:=][ \t]*[\"']?private-")
 STATUSES = ("confirmed", "tentative", "cancelled")
 UID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,90}$")
 TAG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
@@ -99,6 +119,7 @@ JOIN_ROOM = re.compile(r"^https://(?:(?:[a-z0-9-]+\.)?zoom\.us/j/\d{9,11}(?:\?pw
 # Events behind a donation or a membership never carry one, whoever lists them.
 NEVER_JOIN_HOME = re.compile(r"(?i)entheo\.?community")
 NEVER_JOIN_TAGS = {"members", "members-only", "member", "private", "closed"}
+NEVER_JOIN_WORDS = re.compile(r"(?i)\b(?:closed|private|members[ -]only)\s+(?:\w+\s+)?(?:meeting|group|gathering|event|circle|session)s?\b")
 
 
 # ─────────────────────────────────────────────────────────────────────────── front matter (a YAML subset) ──
@@ -442,6 +463,10 @@ class Event:
         self.join: str | None = data.get("join_url") if self.status != "cancelled" else None
         if self.join:
             self.updated = max(self.updated, data["_join_read"])
+        # A private lane's own link, checked by _check_private; it is never in a public calendar.
+        if cfg["lane"] == "private" and data.get("member_join_url") and self.status != "cancelled":
+            self.join = data["member_join_url"]
+            self.updated = max(self.updated, data["_member_join_given_on"])
 
     @property
     def duration(self) -> dt.timedelta:
@@ -471,6 +496,10 @@ class Event:
         return out
 
 
+PRIVATE_HERE = ("this is a private lane's event, in a public calendar. Do not commit it. If it is committed already, "
+                "tell the home's keeper: a public repository's history can be read (PRIVATE-LANE.md, \"If something slipped\")")
+
+
 def _check_text(cfg, where, field, value):
     for pat, what in cfg["_forbid"]:
         m = pat.search(value)
@@ -479,7 +508,7 @@ def _check_text(cfg, where, field, value):
                                     "Link to the community's own page in more_url instead.")
 
 
-def _check_join(data: dict, rel: str, cfg: dict):
+def _check_join(data: dict, rel: str, cfg: dict, body: str = ""):
     """The one exception, kept as narrow as it was given: every condition, or no link."""
     have = [k for k in JOIN_FIELDS if k in data]
     if not have:
@@ -502,24 +531,55 @@ def _check_join(data: dict, rel: str, cfg: dict):
         raise EventError(rel, "join_url: an event with a ticketing_url (register or give) never carries a join link")
     if NEVER_JOIN_TAGS & set(data.get("tags", [])):
         raise EventError(rel, "join_url: a members-only, private or closed event never carries a join link")
+    if any(NEVER_JOIN_WORDS.search(t) for t in (str(data.get("title", "")), str(data.get("summary", "")), body)):
+        raise EventError(rel, "join_url: the event's own words call it closed, private or members-only: no join link")
     if any(NEVER_JOIN_HOME.search(re.sub(r"[\s-]", "", str(data.get(k, "")))) for k in
            ("uid", "title", "summary", "more_url", "source", "source_note", "join_source")):
         raise EventError(rel, "join_url: Entheo Community's events are behind a donation and never carry a join link")
+
+
+def _check_private(data: dict, rel: str, cfg: dict):
+    """A private lane's event: marked twice, and a way in only when it was given for this."""
+    if not data["uid"].startswith(PRIVATE_UID):
+        raise EventError(rel, f"uid must begin {PRIVATE_UID!r} in a private lane, so a copied file is known for what it is")
+    if any(k in data for k in JOIN_FIELDS):
+        raise EventError(rel, "a public meeting's own link belongs on the public calendar, not in the private lane")
+    if any(k in data for k in ("sync", "sync_key")):
+        raise EventError(rel, "a private lane follows no feed: each file is written by hand")
+    if str(data.get("public_uid", "")).startswith(PRIVATE_UID):
+        raise EventError(rel, "public_uid is the public calendar's uid, never a private one")
+    have = [k for k in ("member_join_url", "member_join_given_by", "member_join_given_on") if data.get(k)]
+    if not have:
+        return
+    if len(have) < 3:
+        raise EventError(rel, "member_join_url, member_join_given_by and member_join_given_on go together, or none of them")
+    if not cfg["member_links"]:
+        raise EventError(rel, "member_join_url: this lane holds no members' link (calendar.toml, [privacy] member_links)")
+    if data["_member_join_given_on"] > dt.date.today() + dt.timedelta(days=1):
+        raise EventError(rel, "member_join_given_on is a day that has not come yet")
+    if data.get("ticketing_url"):
+        raise EventError(rel, "member_join_url: an event with a ticketing_url (register or give) sends its own link")
+    if any(NEVER_JOIN_HOME.search(re.sub(r"[\s-]", "", str(data.get(k, "")))) for k in
+           ("uid", "title", "summary", "more_url", "source", "source_note")):
+        raise EventError(rel, "member_join_url: Entheo Community's events are behind a donation and never carry a join link")
 
 
 def validate(path: str, rel: str, cfg: dict, root: str) -> Event:
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
     data, body = parse_front_matter(text, rel)
-    known = set(SCHEMA)
+    private = cfg["lane"] == "private"
+    if not private and (any(k in PRIVATE_SCHEMA for k in data) or str(data.get("uid", "")).startswith(PRIVATE_UID)):
+        raise EventError(rel, PRIVATE_HERE)
+    schema = SCHEMA | PRIVATE_SCHEMA if private else SCHEMA
     for k in data:
-        if k not in known:
-            raise EventError(rel, f"unknown field {k!r} (known: {', '.join(SCHEMA)})")
-    for k, (kind, req, _) in SCHEMA.items():
+        if k not in schema:
+            raise EventError(rel, f"unknown field {k!r} (known: {', '.join(schema)})")
+    for k, (kind, req, _) in schema.items():
         if req and (k not in data or data[k] in ("", [], None)):
-            raise EventError(rel, f"{k!r} is required ({SCHEMA[k][2]})")
+            raise EventError(rel, f"{k!r} is required ({schema[k][2]})")
     for k, v in list(data.items()):
-        kind = SCHEMA[k][0]
+        kind = schema[k][0]
         if kind in ("str", "uid") and not isinstance(v, str):
             data[k] = v = str(v)
         if kind == "uid" and not UID_RE.match(v):
@@ -529,7 +589,7 @@ def validate(path: str, rel: str, cfg: dict, root: str) -> Event:
                 raise EventError(rel, f"{k} must be one line")
             if len(v) > (400 if k == "summary" else 200):
                 raise EventError(rel, f"{k} is too long ({len(v)} characters)")
-            if k in ("title", "where", "summary", "flyer_alt", "source_note"):
+            if k in ("title", "where", "summary", "flyer_alt", "source_note", "who", "member_join_given_by"):
                 _check_text(cfg, rel, k, v)
         elif kind == "url":
             if not isinstance(v, str) or not re.match(r"^https?://[^\s/$.?#][^\s]*$", v):
@@ -537,7 +597,7 @@ def validate(path: str, rel: str, cfg: dict, root: str) -> Event:
             _check_text(cfg, rel, k, v)
         elif kind == "join":
             if not isinstance(v, str) or not JOIN_ROOM.match(v):
-                raise EventError(rel, "join_url must be a meeting's own room, https://…, as its community publishes it: "
+                raise EventError(rel, f"{k} must be a meeting's own room, https://…, as its community publishes it: "
                                       "no group chat, registration page, personal link or added words")
         elif kind == "source":
             if not isinstance(v, str) or not v.strip():
@@ -557,8 +617,12 @@ def validate(path: str, rel: str, cfg: dict, root: str) -> Event:
             if not isinstance(v, list) or not all(isinstance(t, str) and TAG_RE.match(t) for t in v):
                 raise EventError(rel, "tags must be a list of short lowercase words: [online, meeting]")
         elif kind == "list":
-            if not isinstance(v, list) or not all(isinstance(t, str) and t in SCHEMA for t in v):
+            # "body" is the text under the front matter: no field of the schema, but `keep` may name it (SCHEMA.md), and
+            # the sync leaves that text alone when it does.
+            if not isinstance(v, list) or not all(isinstance(t, str) and (t in SCHEMA or (k == "keep" and t == "body")) for t in v):
                 raise EventError(rel, f"{k} must list field names from the schema")
+        elif kind == "lane" and v != "private":
+            raise EventError(rel, f"{k} must be private in a private lane")
         elif kind == "status" and v not in STATUSES:
             raise EventError(rel, f"status must be one of {', '.join(STATUSES)}")
         elif kind == "int" and (not isinstance(v, int) or v < 0):
@@ -578,11 +642,14 @@ def validate(path: str, rel: str, cfg: dict, root: str) -> Event:
                 raise EventError(rel, f"{k}: {v} does not exist")
             if not re.search(r"\.(jpe?g|png|webp|gif|svg|avif)$", str(v), re.I):
                 raise EventError(rel, f"{k} must be an image (.jpg, .png, .webp, .gif, .svg or .avif)")
-    _check_join(data, rel, cfg)
+    if private:
+        _check_private(data, rel, cfg)
+    _check_join(data, rel, cfg, body)
     # Everything else above the text, comments included: join_url's own value is the only thing taken out first.
     head = text.replace("\r\n", "\n")[4:].split("\n---", 1)[0]
-    if data.get("join_url"):
-        head = re.sub(r"(?m)^(join_url:\s*[\"']?)" + re.escape(data["join_url"]), r"\1", head)
+    for k in ("join_url", "member_join_url"):
+        if data.get(k):
+            head = re.sub(r"(?m)^(" + k + r":\s*[\"']?)" + re.escape(data[k]), r"\1", head)
     # (Not the phone pattern: a date, a sync_key and the like are runs of digits too. Each field was read for it above.)
     _check_text({"_forbid": [f for f in cfg["_forbid"] if f[1] != "a phone number"]}, rel, "the front matter", head)
     if data.get("flyer") and not data.get("flyer_alt"):
@@ -695,6 +762,14 @@ def load_config(root: str) -> dict:
     forbid = list(DEFAULT_FORBID) + [(p, "a word this calendar never publishes") for p in raw.get("privacy", {}).get("forbid", [])]
     c["_forbid"] = [(re.compile(p), what) for p, what in forbid]
     c["join_links"] = raw.get("privacy", {}).get("join_links", False) is True
+    c["lane"] = raw.get("privacy", {}).get("lane", "public")
+    if c["lane"] not in ("public", "private"):
+        raise SystemExit('calendar.toml: [privacy] lane must be "public" or "private"')
+    c["member_links"] = raw.get("privacy", {}).get("member_links", False) is True
+    if c["lane"] == "private" and c["join_links"]:
+        raise SystemExit("calendar.toml: join_links is for a public calendar; a private lane uses member_links")
+    if c["lane"] == "public" and c["member_links"]:
+        raise SystemExit("calendar.toml: member_links is for a private lane, never for a public calendar")
     c["_raw"] = raw
     return c
 
@@ -830,7 +905,11 @@ def plain_body(md: str) -> str:
 
 def event_description(ev: Event, cfg: dict) -> str:
     parts = [ev.summary.strip()]
-    if ev.join:
+    if cfg["lane"] == "private":
+        parts.append(f"For: {ev.data['who'].strip()}\nPrivate: please do not pass this on.")
+        if ev.join:
+            parts.append(f"Join: {ev.join}\nFor this event's own people only.")
+    elif ev.join:
         parts.append(f"{cfg['words'].get('join', 'Join')}: {ev.join}\n{join_credit(ev)}: {ev.data['join_source']}")
     b = plain_body(ev.body)
     if b:
@@ -839,7 +918,8 @@ def event_description(ev: Event, cfg: dict) -> str:
         parts.append(f"{cfg['words'].get('tickets', 'Register or give')}: {ev.data['ticketing_url']}")
     if ev.data.get("more_url"):
         parts.append(f"{cfg['words'].get('more', 'More, and how to join')}: {ev.data['more_url']}")
-    parts.append(f"{cfg['name']}: {event_url(ev, cfg)}")
+    if cfg["lane"] == "public":
+        parts.append(f"{cfg['name']}: {event_url(ev, cfg)}")
     return "\n\n".join(parts)
 
 
@@ -850,6 +930,8 @@ def join_credit(ev: Event) -> str:
 
 
 def event_url(ev: Event, cfg: dict) -> str:
+    if cfg["lane"] == "private":  # no page of its own anywhere: the community's public page, or the lane's base_url
+        return ev.data.get("more_url") or cfg["base_url"]
     return f"{cfg['base_url']}e/{ev.uid}/"
 
 
@@ -877,6 +959,8 @@ def vevent(ev: Event, cfg: dict) -> list[str]:
         L.append("CATEGORIES:" + ",".join(ics_escape(t) for t in ev.tags))
     L.append("STATUS:" + ev.status.upper())
     L.append(f"SEQUENCE:{ev.sequence}")
+    if cfg["lane"] == "private":
+        L.append("CLASS:PRIVATE")
     L.append("TRANSP:OPAQUE")
     L.append("END:VEVENT")
     return L
@@ -1094,8 +1178,8 @@ def feed_event(ev: Event, cfg: dict, frm: dt.datetime, to: dt.datetime, nxt: int
         "ticketing_url": ev.data.get("ticketing_url"),
         "more_url": ev.data.get("more_url"),
         "join_url": ev.join,
-        "join_source": ev.data["join_source"] if ev.join else None,
-        "join_read": ev.data["_join_read"].isoformat() if ev.join else None,
+        "join_source": ev.data.get("join_source") if ev.join else None,
+        "join_read": ev.data["_join_read"].isoformat() if ev.join and "_join_read" in ev.data else None,
         "source": ev.data["source"],
         "source_read": ev.data["_source_read"].isoformat(),
         "updated": ev.updated.isoformat(),
@@ -1146,13 +1230,139 @@ def rss(events: list[Event], feed: list[dict], cfg: dict, now: dt.datetime) -> s
             f"<generator>{GENERATOR}</generator>" + "".join(i for _, i in items) + "</channel></rss>\n")
 
 
-def build(root: str, out: str, today: dt.date | None = None, quiet: bool = False) -> dict:
-    sys.path.insert(0, HERE)
-    import page  # noqa: E402  (tools/page.py: the human pages)
+# ─────────────────────────────────────────────────────────────────────────────────────── the private lane ──
 
+SKIP_DIRS = {".git", "__pycache__", "node_modules"}
+
+
+def text_files(root: str):
+    """(path from root, text) of every text file under root, the built folder and drafts included."""
+    for dirpath, dirnames, files in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        for f in sorted(files):
+            p = os.path.join(dirpath, f)
+            if os.path.islink(p) or not os.path.isfile(p):
+                continue
+            with open(p, "rb") as fh:
+                raw = fh.read()
+            if b"\0" not in raw[:4096]:
+                yield os.path.relpath(p, root), raw.decode("utf-8", errors="replace")
+
+
+def private_traces(root: str, cfg: dict):
+    """In a public calendar: stop when any file, a draft or a retired one included, bears a private lane's mark.
+    In a private lane: stop when anything there would publish it."""
+    if cfg["lane"] == "private":
+        wf = os.path.join(root, ".github", "workflows")
+        bad = [rel for rel, text in (text_files(wf) if os.path.isdir(wf) else [])
+               if re.search(r"deploy-pages|upload-pages-artifact|gh-pages|pages:\s*write", text)]
+        if bad:
+            raise SystemExit(f"A private lane is never published: take {', '.join(bad)} out of .github/workflows/")
+        return
+    template = cfg["base_url"].endswith("/calendar-template/")  # the template alone holds the lane's empty skeleton
+    found = [rel for rel, text in text_files(root)
+             if rel.endswith((".md", ".toml", ".ics", ".json", ".txt", ".yml", ".yaml", ".csv", ".html", ".xml"))
+             and not (template and rel.split(os.sep)[0] == "private-lane")
+             and (PRIVATE_MARKS.search(text) or (rel.endswith(".ics") and re.search(r"(?m)^(?:UID:private-|CLASS:PRIVATE)", text)))]
+    if found:
+        raise SystemExit("The calendar was not built. T" + PRIVATE_HERE[1:] + ":\n  " + "\n  ".join(found))
+
+
+def build_private(root: str, out: str, cfg: dict, events: list[Event], today: dt.date | None, quiet: bool) -> dict:
+    """The .ics files and a plain list, for the events' own people. No page, no RSS, no JSON feed."""
+    now = dt.datetime.combine(today or dt.date.today(), dt.time(12)).replace(tzinfo=UTC)
+    feed = [feed_event(e, cfg, now, now + dt.timedelta(days=cfg["window"]["future_days"])) for e in events]
+    write(os.path.join(out, "calendar.ics"), vcalendar(events, cfg).encode("utf-8"))
+    for e in events:
+        write(os.path.join(out, "ics", f"{e.uid}.ics"), vcalendar([e], cfg, name=e.title).encode("utf-8"))
+    cell = lambda s: str(s).replace("|", "\\|").replace("\n", " ")
+    rows = []
+    for e in sorted(events, key=lambda e: (e.start.isoformat(), e.uid)):
+        when = e.start.isoformat() if e.all_day else f"{e.start:%A} {e.start:%H:%M} to {e.end:%H:%M}, {e.tzid}"
+        rule = rrule_text(e.rule, e.tz, e.all_day) if e.rule else f"once, {e.start:%Y-%m-%d}"
+        way = "in the file" if e.join else f"[the community's own page]({event_url(e, cfg)})"
+        rows.append(f"| {cell(e.title)} | {when} | `{rule}` | {cell(e.data['who'])} | {way} | [`{e.uid}.ics`](ics/{e.uid}.ics) |")
+    write(os.path.join(out, "README.md"),
+          f"# {cfg['name']}: the list\n\n*Written by `python3 -I tools/calgen.py build`; do not edit. Private: please do not pass it on.*\n\n"
+          "All of them in one file: [`calendar.ics`](calendar.ics). How to add it to a calendar app: `PRIVATE-LANE.md`.\n\n"
+          "| Event | When | Repeats | For | The way in | One event |\n| --- | --- | --- | --- | --- | --- |\n" + "\n".join(rows) + "\n")
+    if not quiet:
+        print(f"built {len(events)} private events into {os.path.relpath(out, root)}/ (no page, no feed)")
+    return {"cfg": cfg, "events": events, "doc": {"events": feed}, "occ": []}
+
+
+def _plain(s: str) -> str:
+    return re.sub(r"\W+", " ", s, flags=re.UNICODE).casefold().strip()
+
+
+def guard(root: str, public: str) -> int:
+    """Compare a private lane with the public calendar beside it. Names the private file and the public one; never
+    prints what was found, so its output is safe to paste."""
+    cfg = load_config(root)
+    if cfg["lane"] != "private":
+        raise SystemExit("guard runs in a private lane (calendar.toml, [privacy] lane = \"private\")")
+    pcfg = load_config(public)
+    if pcfg["lane"] != "public":
+        raise SystemExit("guard: --public must be the public calendar")
+    events = load_events(root, cfg)
+    private_traces(public, pcfg)
+    shown = {e.uid: e for e in load_events(public, pcfg)}
+    files = list(text_files(public))
+    probs, needles = [], []
+    for e in events:
+        pub = shown.get(e.data.get("public_uid", ""))
+        if e.data.get("public_uid") and not pub:
+            probs.append(f"{e.rel}: public_uid names no event on the public calendar")
+        if pub and pub.join:
+            probs.append(f"{e.rel}: the public calendar shows a join link for this event ({pub.rel})")
+        needles.append((e.rel, "its uid", e.uid))
+        link = e.data.get("member_join_url")
+        if link:
+            u = urllib.parse.urlsplit(link)
+            needles.append((e.rel, "its link", u.path.rsplit("/", 1)[-1]))
+            for v in urllib.parse.parse_qs(u.query).get("pwd", []):
+                needles.append((e.rel, "its link's passcode", v))
+        texts = [ln.strip() for ln in e.body.splitlines() if len(_plain(ln)) >= 25]
+        if not pub:
+            texts += [e.summary.strip()] + ([e.data["who"]] if len(_plain(e.data["who"])) >= 25 else [])
+            for o in shown.values():
+                if _plain(o.title) == _plain(e.title):
+                    probs.append(f"{e.rel}: an event of the same title is on the public calendar ({o.rel}). If the "
+                                 "community publishes it, say so with public_uid; if not, it must come off")
+            needles += [(e.rel, "its title", f"title: {q}{e.title}{q}") for q in ('"', "'", "")]
+        needles += [(e.rel, "its text", t) for t in texts]
+    flat = [(rel, text, " " + _plain(text) + " ") for rel, text in files]
+    for src, what, s in needles:
+        for rel, text, plain in flat:
+            if s in text or (what == "its text" and f" {_plain(s)} " in plain):
+                probs.append(f"{src}: {what} is in the public calendar's {rel}")
+    inside = subprocess.run(["git", "-C", public, "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True)
+    history = inside.returncode == 0
+    if history:
+        for src, what, s in needles:
+            r = subprocess.run(["git", "-C", public, "log", "--all", "--format=%h", "-S" + s], capture_output=True, text=True)
+            if r.returncode != 0:
+                probs.append("the public calendar's history could not be read")
+                break
+            if r.stdout.strip():
+                probs.append(f"{src}: {what} is in the public calendar's history (commit {r.stdout.split()[0]})")
+    if probs:
+        print("guard: FAILED")
+        for p in dict.fromkeys(probs):
+            print("  " + p)
+        return 1
+    print(f"guard: {len(events)} private events; nothing private to them in the public calendar's {len(files)} text files"
+          + (" or its history" if history else " (not a git repository: no history read)"))
+    return 0
+
+
+def build(root: str, out: str, today: dt.date | None = None, quiet: bool = False) -> dict:
     cfg = load_config(root)
     cfg["_root"] = root
+    private_traces(root, cfg)
     events = load_events(root, cfg)
+    if cfg["lane"] == "private":
+        return build_private(root, out, cfg, events, today, quiet)
     now = dt.datetime.now(UTC).replace(microsecond=0)
     if today:
         now = dt.datetime.combine(today, dt.time(12)).replace(tzinfo=UTC)
@@ -1184,6 +1394,8 @@ def build(root: str, out: str, today: dt.date | None = None, quiet: bool = False
                 o["d"] = ls.isoformat()
             occ.append(o)
     occ.sort(key=lambda o: (o["s"], o["u"]))
+    sys.path.insert(0, HERE)
+    import page  # noqa: E402  (tools/page.py: the human pages)
     page.write_site(root, out, cfg, events, doc, occ, now)
     if not quiet:
         print(f"built {len(events)} events, {len(occ)} occurrences in the window, into {os.path.relpath(out, root)}/")
@@ -1268,6 +1480,10 @@ def check(root: str, out: str, today: dt.date | None = None) -> int:
             print("  " + p)
         return 1
     joins = sum(1 for e in events if e.join)
+    if cfg["lane"] == "private":
+        print(f"check: a private lane: {len(events)} events; {len(files)} .ics files valid; {joins} with a members' link; no "
+              f"passcode outside a link, address or phone number in {out}. Next: guard, against the public calendar")
+        return 0
     print(f"check: {len(events)} events; {len(files)} .ics files valid; every event in calendar.ics matches "
           f"feeds/events.json ({seen} of {len(doc['events'])}); no "
           + (f"join link but the {joins} public meetings' own, each with its source, and no " if joins else "join link, ")
@@ -1320,7 +1536,7 @@ def main(argv: list[str]) -> int:
     for name in ("build", "check"):
         p = sub.add_parser(name)
         p.add_argument("--root", default=os.getcwd())
-        p.add_argument("--out", default="dist")
+        p.add_argument("--out", help="default: dist, or for-members in a private lane")
         p.add_argument("--today", type=dt.date.fromisoformat)
     p = sub.add_parser("expand")
     p.add_argument("uid")
@@ -1330,10 +1546,17 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("payload")
     p.add_argument("old")
     p.add_argument("new")
+    p = sub.add_parser("guard")
+    p.add_argument("--root", default=os.getcwd())
+    p.add_argument("--public", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "payload":
         return payload(a.old, a.new)
     root = os.path.abspath(a.root)
+    if a.cmd == "guard":
+        return guard(root, os.path.abspath(a.public))
+    if a.cmd in ("build", "check") and not a.out:
+        a.out = "for-members" if load_config(root)["lane"] == "private" else "dist"
     if a.cmd == "build":
         build(root, os.path.join(root, a.out), a.today)
         return 0

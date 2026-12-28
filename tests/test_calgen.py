@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -104,6 +105,11 @@ class Validation(unittest.TestCase):
             err = build_errors({name: text})
             self.assertIn(name, err, why)
             self.assertIn(why, err)
+
+    def test_keep_may_name_the_text_under_the_front_matter(self):
+        # SCHEMA.md gives `[summary, body]` as the example, and the sync honours "body"; the check must agree.
+        self.assertEqual(build_errors({"events/2026/2026-12-23-test.md": event(keep="[summary, body]")}), "")
+        self.assertIn("keep must list field names", build_errors({"events/2026/2026-12-23-test.md": event(keep="[summary, nonsense]")}))
 
     def test_the_file_name_follows_the_start(self):
         self.assertIn("the file's date must be the start's date", build_errors({"events/2026/2026-12-24-test.md": event()}))
@@ -246,6 +252,164 @@ class APublicMeetingsOwnLink(unittest.TestCase):
             self.assertIn("0 file(s) written", run())
             with open(p, encoding="utf-8") as fh:
                 self.assertIn(self.ROOM, fh.read())
+
+
+class ThePrivateLane(unittest.TestCase):
+    '''PRIVATE-LANE.md: a private event never builds in a public calendar, and the lane finds its own words there.'''
+
+    # Put together from pieces, so this file itself holds no link. The meeting and its passcode are made up.
+    NUMBER, CODE = "9" + "8765432100", "MadeUp" + ".2"
+    WAY_IN = "https://" + "zoom" + ".us/j/" + NUMBER + "?" + "pw" + "d=" + CODE
+    NAME = "events/2026/2026-12-23-test.md"
+    SECRET = "Bring the blue folder and come in by the side door this time."
+
+    def private(self, **kw):
+        fm = {"uid": "private-circle", "title": "The inner circle", "visibility": "private", "who": "the circle's own members",
+              "summary": "The circle meets again.", "_body": self.SECRET + "\n"}
+        fm.update(kw)
+        return event(**fm)
+
+    def with_link(self, **kw):
+        return self.private(**({"member_join_url": self.WAY_IN, "member_join_given_by": "the circle's secretary",
+                                "member_join_given_on": "2026-12-24"} | kw))
+
+    @contextlib.contextmanager
+    def lane(self, files, links=True):
+        with Calendar(files) as d:
+            with open(os.path.join(d, "calendar.toml"), "a") as fh:
+                fh.write('\n[privacy]\nlane = "private"\n' + ("member_links = true\n" if links else ""))
+            yield d
+
+    def run_it(self, fn, *a):
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                rc = fn(*a)
+            return ("" if rc in (0, None) or isinstance(rc, dict) else buf.getvalue()), buf.getvalue()
+        except SystemExit as e:
+            return str(e), buf.getvalue()
+
+    def public_error(self, files):
+        with Calendar(files) as d:
+            return self.run_it(calgen.check, d, os.path.join(d, "dist"), dt.date(2026, 12, 17))[0]
+
+    def lane_error(self, text, links=True, extra=None):
+        with self.lane({self.NAME: text} | (extra or {}), links) as d:
+            return self.run_it(calgen.check, d, os.path.join(d, "for-members"), dt.date(2026, 12, 17))[0]
+
+    def guard(self, private, public, before=None):
+        '''The guard's answer, with the public calendar a git repository when `before` gives an earlier version.'''
+        def git(d, *a):
+            subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t", "-c", "core.hooksPath=/dev/null",
+                            "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
+        with self.lane({self.NAME: private}) as lane, Calendar(before or public) as pub:
+            if before:
+                git(pub, "init", "-q")
+                git(pub, "add", "-A")
+                git(pub, "commit", "-q", "-m", "one")
+                for rel, text in ({r: "" for r in before} | public).items():
+                    os.makedirs(os.path.dirname(os.path.join(pub, rel)), exist_ok=True)
+                    with open(os.path.join(pub, rel), "w") as fh:
+                        fh.write(text)
+                git(pub, "add", "-A")
+                git(pub, "commit", "-q", "-m", "two")
+            return self.run_it(calgen.guard, lane, pub)
+
+    def test_a_public_calendar_refuses_a_private_event(self):
+        for text in (self.private(), self.with_link(), event(uid="private-circle"), event(who="members"),
+                     event(visibility="private"), event(public_uid="other-event"), event(member_join_given_by="someone")):
+            err = self.public_error({self.NAME: text})
+            self.assertIn("private lane's event", err)
+            self.assertIn(self.NAME, err)
+
+    def test_a_draft_a_retired_event_and_a_copied_feed_are_refused_too(self):
+        good = {self.NAME: event()}
+        with self.lane({self.NAME: self.with_link()}) as d:
+            self.run_it(calgen.build, d, os.path.join(d, "for-members"), dt.date(2026, 12, 17))
+            with open(os.path.join(d, "for-members", "calendar.ics"), newline="") as fh:
+                ics = fh.read()
+            with open(os.path.join(d, "calendar.toml")) as fh:
+                toml = fh.read()
+        for rel, text in {"events/drafts/a.md": self.private(), "events/retired/a.md": self.private(), "notes.md": self.private(),
+                          "assets/calendar.ics": ics, "old.toml": toml, "x.json": '{"events":[{"uid":"private-circle"}]}'}.items():
+            err = self.public_error(good | {rel: text})
+            self.assertIn(rel, err)
+            self.assertIn("private lane's event", err)
+        self.assertEqual(self.public_error(good), "")
+
+    def test_a_message_never_repeats_the_way_in(self):
+        for err in (self.public_error({self.NAME: self.with_link()}),
+                    "".join(self.guard(self.with_link(), {self.NAME: event(), "notes.txt": self.WAY_IN + self.SECRET}))):
+            self.assertTrue(err)
+            for secret in (self.NUMBER, self.CODE, self.SECRET):
+                self.assertNotIn(secret, err)
+
+    def test_a_closed_meeting_never_carries_a_public_link(self):
+        join = {"join_url": self.WAY_IN, "join_source": "https://example.org/community", "join_read": "2026-12-24", "open_to_public": "true"}
+        for kw in ({"summary": "This is a closed meeting for some."}, {"title": "Private group"}, {"_body": "A members-only meeting.\n"}):
+            with Calendar({self.NAME: event(**(join | kw))}) as d:
+                with open(os.path.join(d, "calendar.toml"), "a") as fh:
+                    fh.write("\n[privacy]\njoin_links = true\n")
+                err = self.run_it(calgen.build, d, os.path.join(d, "dist"), dt.date(2026, 12, 17))[0]
+            self.assertIn("call it closed, private or members-only", err)
+
+    def test_the_lane_builds_files_for_members_and_no_page(self):
+        with self.lane({self.NAME: self.with_link()}) as d:
+            out = os.path.join(d, "for-members")
+            self.assertEqual(self.run_it(calgen.check, d, out, dt.date(2026, 12, 17))[0], "")
+            made = sorted(os.path.relpath(os.path.join(p, f), out) for p, _, fs in os.walk(out) for f in fs)
+            self.assertEqual(made, ["README.md", "calendar.ics", "ics/private-circle.ics"])
+            with open(os.path.join(out, "calendar.ics"), newline="") as fh:
+                ics = fh.read().replace("\r\n ", "")
+            self.assertIn("CLASS:PRIVATE", ics)
+            self.assertIn("URL:" + self.WAY_IN, ics)
+            with open(os.path.join(out, "README.md")) as fh:
+                self.assertNotIn(self.NUMBER, fh.read())
+
+    def test_the_lane_keeps_its_own_rules(self):
+        self.assertEqual(self.lane_error(self.private()), "")
+        self.assertEqual(self.lane_error(self.with_link()), "")
+        for why, text in {
+            "uid must begin": self.private(uid="circle"),
+            "'visibility' is required": self.private(visibility=None),
+            "must be private": self.private(visibility="public"),
+            "'who' is required": self.private(who=None),
+            "go together": self.with_link(member_join_given_by=None),
+            "belongs on the public calendar": self.private(open_to_public="true"),
+            "written by hand": self.private(sync="a-feed"),
+            "a join link": self.private(_body="Come in: " + self.WAY_IN + "\n"),
+            "never carry a join link": self.with_link(title="Entheo Community assembly"),
+            "sends its own link": self.with_link(ticketing_url="https://example.org/give"),
+        }.items():
+            self.assertIn(why, self.lane_error(text), why)
+        self.assertIn("holds no members' link", self.lane_error(self.with_link(), links=False))
+
+    def test_the_lane_is_never_published(self):
+        wf = {".github/workflows/publish.yml": "steps:\n  - uses: actions/deploy-pages@v4\n"}
+        self.assertIn("never published", self.lane_error(self.private(), extra=wf))
+
+    def test_the_guard_passes_what_the_community_publishes_itself(self):
+        pub = {self.NAME: event(uid="circle", title="The inner circle", summary="This is a closed meeting.")}
+        self.assertEqual(self.guard(self.with_link(public_uid="circle"), pub)[0], "")
+        self.assertEqual(self.guard(self.with_link(), {self.NAME: event()})[0], "")
+        self.assertIn("names no event", self.guard(self.with_link(public_uid="nobody"), pub)[0])
+
+    def test_the_guard_finds_what_is_private(self):
+        good = {self.NAME: event()}
+        for why, extra in {
+            "its link is in": {"notes.txt": "room " + self.NUMBER},
+            "its link's passcode is in": {"notes.txt": "word " + self.CODE},
+            "its text is in": {"notes.txt": "bring the BLUE folder, and come in by the side door this time"},
+            "its title is in": {"events/drafts/x.md": "title: The inner circle\n"},
+            "same title": {"events/2026/2026-12-23-b.md": event(uid="circle", title="The Inner Circle")},
+        }.items():
+            self.assertIn(why, self.guard(self.with_link(), good | extra)[0], why)
+
+    def test_the_guard_reads_the_public_history(self):
+        now = {self.NAME: event()}
+        before = {"notes.txt": "room " + self.NUMBER + "\n"}
+        self.assertIn("its link is in the public calendar's history", self.guard(self.with_link(), now, before)[0])
+        self.assertEqual(self.guard(self.with_link(), now, {"notes.txt": "nothing here\n"})[0], "")
 
 
 class Rules(unittest.TestCase):
